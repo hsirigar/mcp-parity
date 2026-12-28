@@ -1,3 +1,7 @@
+import time
+from itertools import permutations
+from random import Random
+
 import pytest
 
 from mcp_parity.compare import compare
@@ -69,6 +73,75 @@ def test_ignore_order_pairs_items_by_what_is_compared():
 def test_ignore_order_still_reports_real_differences_at_their_own_index():
     assert paths([3, 1, 2], [2, 9, 3], ignore_order=True) == ["$[1]"]
     assert paths([1, 1, 2], [1, 2, 2], ignore_order=True) == ["$[1]"]
+
+
+def test_changed_rows_are_compared_with_their_own_earlier_version():
+    left = [{"id": 1, "total": 10}, {"id": 2, "total": 20}, {"id": 3, "total": 30}]
+    right = [{"id": 3, "total": 30}, {"id": 2, "total": 21}, {"id": 1, "total": 11}]
+    for options in ({}, {"float_tolerance": 0.1}, {"ignore_fields": ["x"]}):
+        assert paths(left, right, ignore_order=True, **options) == ["$[0].total", "$[1].total"]
+    assert paths(left, right, ignore_order=True, subset=True) == ["$[0].total", "$[1].total"]
+
+
+def test_an_identifier_outweighs_other_values_that_happen_to_match():
+    # The new total of each order is the old total of the other one, or of the next one.
+    left = [{"total": 10, "orderId": 1}, {"total": 20, "orderId": 2}]
+    swapped = [{"total": 10, "orderId": 2}, {"total": 20, "orderId": 1}]
+    assert paths(left, swapped, ignore_order=True) == ["$[0].total", "$[1].total"]
+    shifted = [{"total": 30, "orderId": 2}, {"total": 20, "orderId": 1}]
+    assert paths(left, shifted, ignore_order=True) == ["$[0].total", "$[1].total"]
+
+
+def test_rows_are_recognised_by_nested_and_unnamed_identifiers():
+    left = [{"order": {"ref": "a", "n": 1}}, {"order": {"ref": "b", "n": 1}}]
+    right = [{"order": {"ref": "b", "n": 2}}, {"order": {"ref": "a", "n": 3}}]
+    assert paths(left, right, ignore_order=True) == ["$[0].order.n", "$[1].order.n"]
+
+
+def test_unordered_lists_are_equal_exactly_if_some_order_makes_them_equal():
+    random = Random(1)
+    choices = [None, 0, 1, 1.005, 1.01, True, "a", [], [1, 2], [2, 1], {"b": 1}, {"b": None}]
+
+    def row():
+        return {key: random.choice(choices) for key in "abc" if random.random() < 0.7}
+
+    verdicts = set()
+    for _ in range(1500):
+        options = Normalize(
+            ignore_order=True,
+            float_tolerance=random.choice([None, 0.006]),
+            null_equals_missing=random.choice([None, False]),
+            ignore_fields=random.choice([[], ["b"], ["a.b"]]),
+        )
+        subset = random.random() < 0.5
+        left = [row() for _ in range(random.randint(1, 4))]
+        right = [dict(random.choice([item, row()])) for item in left]
+        random.shuffle(right)
+        equal = any(
+            not any(compare(a, b, options, subset=subset) for a, b in zip(left, order, strict=True))
+            for order in permutations(right)
+        )
+        assert (compare(left, right, options, subset=subset) == []) is equal, (left, right)
+        verdicts.add(equal)
+    assert verdicts == {True, False}
+
+
+@pytest.mark.parametrize(
+    "options",
+    [{}, {"float_tolerance": 0.01}, {"subset": True}],
+    ids=["exact", "tolerance", "subset"],
+)
+def test_large_lists_that_differ_everywhere_are_fast(options):
+    left = [{"tenant": "a", "id": n, "total": n * 7} for n in range(600)]
+    right = [row | {"total": row["total"] + 0.5} for row in reversed(left)]
+    same = [{"tenant": "a", "id": 0, "total": 1}] * 600
+    started = time.perf_counter()
+    found = paths(left, right, ignore_order=True, **options)
+    assert len(paths(same, same[:300] + right[:300], ignore_order=True, **options)) > 0
+    # About 0.2 seconds. Comparing every row with every other one in full takes several.
+    assert time.perf_counter() - started < 2
+    assert {path.rpartition(".")[2] for path in found} == {"total"}
+    assert len(found) == 600
 
 
 def test_ignored_fields_match_by_name_or_path_suffix():

@@ -3,15 +3,18 @@
 import json
 import math
 import re
-from collections import deque
-from collections.abc import Callable
+from collections import Counter, defaultdict, deque
+from collections.abc import Callable, Hashable, Iterator
 from dataclasses import dataclass
-from functools import cache
 from typing import Any
 
 from mcp_parity.config import Normalize
 
 _INDEX = re.compile(r"\[\d+\]")
+# Names of fields that usually identify a row, such as `id`, `order_id`, and `orderId`.
+_IDENTIFIER = re.compile(r"(?i:(^|[-_])(id|uuid|key)$)|[a-z](Id|ID|Uuid|UUID|Key)$")
+# A value that this many pairs of rows have in common says little about which rows belong together.
+_MAX_PAIRS_PER_VALUE = 10_000
 
 
 class _Missing:
@@ -65,13 +68,7 @@ def compare(
             return [Difference(path, message, expected, actual)]
         pairs = [(index, index) for index in range(len(expected))]
         if options.ignore_order:
-
-            @cache
-            def same(left: int, right: int) -> bool:
-                item = f"{path}[{left}]"
-                return not compare(expected[left], actual[right], options, subset=subset, path=item)
-
-            pairs = _pair_up(_sorted_indexes(expected), _sorted_indexes(actual), same)
+            pairs = _pair_rows(expected, actual, options, subset, path)
         return [
             difference
             for left, right in pairs
@@ -84,22 +81,100 @@ def compare(
     return [Difference(path, _describe(expected, actual), expected, actual)]
 
 
+# --- Lists in any order ---------------------------------------------------------------------
+
+
+Leaves = dict[tuple[str, ...], Any]
+
+
+def _pair_rows(
+    expected: list[Any], actual: list[Any], options: Normalize, subset: bool, path: str
+) -> list[tuple[int, int]]:
+    """Decide which rows of two unordered lists to compare with each other.
+
+    Rows without differences come first, because they decide whether the lists are equal. The
+    others are paired by what they have in common, so that a report names what changed in a row.
+    """
+    left_leaves = [dict(_leaves(row, options, path)) for row in expected]
+    right_leaves = [dict(_leaves(row, options, path)) for row in actual]
+    if subset or options.float_tolerance:
+
+        def same(left: int, right: int) -> bool:
+            # Most rows differ in some plain value, which is much faster to find out.
+            others, tolerance = right_leaves[right], options.float_tolerance or 0
+            for at, value in left_leaves[left].items():
+                if not isinstance(value, list) and not _equal(
+                    value, others.get(at, MISSING), tolerance
+                ):
+                    return False
+            row = f"{path}[{left}]"
+            return not compare(expected[left], actual[right], options, subset=subset, path=row)
+
+        paired = _match(_sorted_indexes(expected), _sorted_indexes(actual), same)
+    else:
+        paired = {}
+        rights: defaultdict[Hashable, deque[int]] = defaultdict(deque)
+        for right, row in enumerate(actual):
+            rights[_frozen(row, options, path)].append(right)
+        for left, row in enumerate(expected):
+            if candidates := rights.get(_frozen(row, options, path)):
+                paired[left] = candidates.popleft()
+
+    taken = set(paired.values())
+    paired |= _most_alike(
+        {left: row for left, row in enumerate(left_leaves) if left not in paired},
+        {right: row for right, row in enumerate(right_leaves) if right not in taken},
+        options,
+        path,
+    )
+    return sorted(paired.items())
+
+
+def _leaves(
+    value: Any, options: Normalize, path: str, at: tuple[str, ...] = ()
+) -> Iterator[tuple[tuple[str, ...], Any]]:
+    """The plain values and lists of a row that are compared, without nulls."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            child = f"{path}.{key}"
+            if not is_ignored(child, options.ignore_fields):
+                yield from _leaves(item, options, child, (*at, str(key)))
+    elif value is not None:
+        yield at, value
+
+
+def _frozen(value: Any, options: Normalize, path: str) -> Hashable:
+    """A hashable form. Without a tolerance it is equal if `compare` finds no difference."""
+    if isinstance(value, dict):
+        fields = ((key, item, f"{path}.{key}") for key, item in value.items())
+        return "object", frozenset(
+            (key, _frozen(item, options, child))
+            for key, item, child in fields
+            if not is_ignored(child, options.ignore_fields)
+            and (item is not None or options.null_equals_missing is False)
+        )
+    if isinstance(value, list):
+        items = [_frozen(item, options, path) for item in value]
+        return "array", frozenset(Counter(items).items()) if options.ignore_order else tuple(items)
+    # 5 and 5.0 are equal, but 1 and true are not.
+    return "number" if _is_number(value) else type(value).__name__, value
+
+
 def _sorted_indexes(items: list[Any]) -> list[int]:
     keys = [json.dumps(item, sort_keys=True, default=str) for item in items]
     return sorted(range(len(items)), key=keys.__getitem__)
 
 
-def _pair_up(
-    lefts: list[int], rights: list[int], same: Callable[[int, int], bool]
-) -> list[tuple[int, int]]:
-    """Pair as many equal items as possible, and the remaining ones with each other.
+def _match(lefts: list[int], rights: list[int], same: Callable[[int, int], bool]) -> dict[int, int]:
+    """Pair as many equal rows as possible.
 
-    Sorting alone is not enough: ignored fields, tolerances, and fields that only one side has
-    all affect the order. This is maximum bipartite matching. Items at the same position are
-    tried first, which makes the usual case fast.
+    With a tolerance or a subset, a row can equal several others that do not equal each other, so
+    taking the first one is not enough. This is maximum bipartite matching. Rows at the same
+    position are tried first, which makes the usual case fast.
     """
     left_of: dict[int, int] = {}
     right_of: dict[int, int] = {}
+    exhausted: set[int] = set()  # Rows that a failed search has shown to lead nowhere.
     position = dict(zip(lefts, rights, strict=True))
     for start in lefts:
         reached_from: dict[int, int] = {}
@@ -108,22 +183,69 @@ def _pair_up(
         while queue and end is None:
             left = queue.popleft()
             for right in (position[left], *rights):
-                if right in reached_from or not same(left, right):
+                if right in reached_from or right in exhausted or not same(left, right):
                     continue
                 reached_from[right] = left
                 if right not in left_of:
                     end = right
                     break
                 queue.append(left_of[right])
-        while end is not None:  # Shift every pair on the way to the free item.
+        if end is None:
+            exhausted.update(reached_from)
+        while end is not None:  # Shift every pair on the way to the free row.
             left = reached_from[end]
             previous = right_of.get(left)
             left_of[end], right_of[left] = left, end
             end = previous
-    unpaired = iter(sorted(right for right in rights if right not in left_of))
-    return [
-        (left, right_of[left] if left in right_of else next(unpaired)) for left in sorted(lefts)
-    ]
+    return right_of
+
+
+def _most_alike(
+    lefts: dict[int, Leaves], rights: dict[int, Leaves], options: Normalize, path: str
+) -> dict[int, int]:
+    """Pair rows that differ by the values they share, and the rest in order.
+
+    A shared value counts for more if few rows have it, if its field also connects many other
+    rows, and if the field is named like an identifier. An unchanged id therefore outweighs a
+    total that happens to equal the total of another row.
+    """
+    left_rows = _rows_by_value(lefts, options, path)
+    right_rows = _rows_by_value(rights, options, path)
+    shared = [value for value in left_rows if value in right_rows]
+    connects = Counter(at for at, _ in shared)
+    scores: defaultdict[tuple[int, int], float] = defaultdict(float)
+    for at, value in shared:
+        with_left, with_right = left_rows[at, value], right_rows[at, value]
+        pairs = len(with_left) * len(with_right)
+        if pairs > _MAX_PAIRS_PER_VALUE:
+            continue
+        weight = connects[at] / pairs
+        if at and _IDENTIFIER.search(at[-1]):
+            weight *= 2
+        for left in with_left:
+            for right in with_right:
+                scores[left, right] += weight
+
+    paired: dict[int, int] = {}
+    free = dict.fromkeys(rights)
+    for left, right in sorted(scores, key=lambda pair: (-scores[pair], pair)):
+        if left not in paired and right in free:
+            paired[left] = right
+            del free[right]
+    return paired | dict(zip((left for left in lefts if left not in paired), free, strict=True))
+
+
+def _rows_by_value(
+    rows: dict[int, Leaves], options: Normalize, path: str
+) -> dict[tuple[tuple[str, ...], Hashable], list[int]]:
+    index: defaultdict[tuple[tuple[str, ...], Hashable], list[int]] = defaultdict(list)
+    for row, leaves in rows.items():
+        for at, value in leaves.items():
+            index[at, _frozen(value, options, ".".join((path, *at)))].append(row)
+    return index
+
+
+# --- Single values --------------------------------------------------------------------------
 
 
 def _is_number(value: Any) -> bool:
