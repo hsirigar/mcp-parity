@@ -3,12 +3,12 @@
 Notable changes to ToolParity. Before 1.0, a minor or patch release can make a check stricter. This file says
 so when it does.
 
-## Unreleased
+## 0.1.3 (2026-12-28)
 
 **Fixed**
 
 - Comparing models that refer to each other no longer hangs. With 10 models that each refer to four others,
-  the schema check took over 45 seconds, and with 12 it did not finish. Now 200 take about two seconds.
+  the schema check took over 45 seconds, and with 12 over 90. Now 200 take about two seconds.
 - `replay` notices when an allowed value changes from `0` to `false`, or from `1` to `true`, in a list that
   also has values of other types.
 - An entry with a path in `ignore_fields`, such as `rows.updated_at`, also applies to fields inside lists of

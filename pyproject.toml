@@ -1,6 +1,6 @@
 [project]
 name = "toolparity"
-version = "0.1.2"
+version = "0.1.3"
 description = "Contract tests that keep an application's REST API and MCP tools consistent."
 readme = "README.md"
 requires-python = ">=3.11"
