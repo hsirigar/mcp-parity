@@ -5,12 +5,8 @@ import pytest
 from mcp_types import Tool
 
 from toolparity.config import Mapping, Normalize
-from toolparity.schema import (
-    canonical,
-    compare_tool_versions,
-    compare_with_operation,
-    find_operation,
-)
+from toolparity.schema import compare_tool_versions, compare_with_operation, find_operation
+from toolparity.schema_graph import Document, Groups
 
 
 def tool(properties: dict[str, Any], required=(), output=None) -> Tool:
@@ -19,6 +15,12 @@ def tool(properties: dict[str, Any], required=(), output=None) -> Tool:
         input_schema={"type": "object", "properties": properties, "required": list(required)},
         output_schema=output,
     )
+
+
+def same(left, right, defs=None) -> bool:
+    """Whether two schemas mean the same."""
+    nodes = [Document({"$defs": defs or {}}).node(schema) for schema in (left, right)]
+    return Groups(*nodes).same(*nodes)
 
 
 def codes(openapi, tool_, **mapping):
@@ -99,7 +101,7 @@ def test_output_changes():
 
     old = tool({}, output=output(id={"type": "integer"}, gone={"type": "string"}))
     new = tool({}, output=output(id={"type": "string"}, added={"type": "string"}))
-    assert changes(old, new) == (["output.id", "output.gone"], 1)
+    assert changes(old, new) == (["output.gone", "output.id"], 1)
 
 
 def test_recursive_schemas_terminate():
@@ -136,6 +138,7 @@ STRING, NULL = {"type": "string"}, {"type": "null"}
          {"type": "array", "prefixItems": [STRING, {"type": "integer"}], "items": False}),
         ({"type": "array", "items": {}, "uniqueItems": False, "minItems": 0}, {"type": "array"}),
         ({"type": "object", "additionalProperties": True, "x-order": 1}, {"type": "object"}),
+        ({"type": "array", "items": {"not": {}}}, {"type": "array", "items": False}),
         ({"allOf": [{"minimum": 1}, {"minimum": 3}], "type": "integer"},
          {"type": "integer", "minimum": 3}),
         ({"allOf": [{"type": "object", "properties": {"a": STRING}, "required": ["a"]},
@@ -144,13 +147,13 @@ STRING, NULL = {"type": "string"}, {"type": "null"}
     ],
 )  # fmt: skip
 def test_different_spellings_of_one_schema(left, right):
-    assert canonical(left, {}) == canonical(right, {})
+    assert same(left, right)
 
 
 def test_parts_of_all_of_that_cannot_be_combined_stay_visible():
-    both = canonical({"allOf": [{"pattern": "^a"}, {"pattern": "b$"}]}, {})
-    assert both != canonical({"pattern": "^a"}, {})
-    assert both == canonical({"allOf": [{"pattern": "^a"}, {"pattern": "b$"}]}, {})
+    both = {"allOf": [{"pattern": "^a"}, {"pattern": "b$"}]}
+    assert not same(both, {"pattern": "^a"})
+    assert same(both, both)
 
 
 INTEGER, OPTIONAL = {"type": "integer"}, {"anyOf": [STRING, NULL]}
@@ -259,15 +262,12 @@ def test_keywords_next_to_a_group_apply_as_well(group):
     assert changes(with_limit(5), with_limit(3)) == ([], 1)
     assert changes(with_limit(3), with_limit(5)) == (["arguments.x"], 0)
     # The limit of the group itself is the stricter one here.
-    assert canonical(with_limit(0).input_schema["properties"]["x"], {"$defs": {"T": text}}) in (
-        text,
-        {"anyOf": [text]},
-    )
+    x = with_limit(0).input_schema["properties"]["x"]
+    assert same(x, {"anyOf": [text]} if group == "anyOf" else text, {"T": text})
 
 
 def test_a_type_that_contradicts_some_enum_values():
-    root = {}
-    assert canonical({"allOf": [{"enum": ["a", 0]}, STRING]}, root) == {"enum": ["a"]}
+    assert same({"allOf": [{"enum": ["a", 0]}, STRING]}, {"enum": ["a"]})
     text, number = ({"allOf": [{"enum": ["a", 0]}, kind]} for kind in (STRING, INTEGER))
     assert changes(tool({"x": text}), tool({"x": number})) == (["arguments.x"], 0)
 
@@ -342,8 +342,8 @@ def test_renamed_and_ignored_output_fields():
 def test_parts_of_all_of_that_forbid_other_fields_are_not_merged():
     parts = {"allOf": [CLOSED, {"type": "object", "properties": {"b": STRING}}]}
     merged = {"type": "object", "properties": {"a": STRING, "b": STRING}, "required": ["a"]}
-    assert canonical(parts, {}) != canonical({**merged, "additionalProperties": False}, {})
-    assert canonical(parts, {}) != canonical(merged, {})
+    assert not same(parts, {**merged, "additionalProperties": False})
+    assert not same(parts, merged)
     # Such parts must not get in the way of renaming.
     assert codes(rest_with(output=parts), tool({}, output=parts)) == []
 
@@ -404,7 +404,7 @@ def test_a_difference_inside_a_recursive_type_is_found():
     top = tree("Tree")
     assert codes(rest, recursive_tool(different, top)) == [
         ("argument_schema", "arguments.x"),
-        ("output_schema", "output.next[]"),
+        ("output_schema", "output.next[].value"),
     ]
     # The list contains texts and lists, not only lists.
     json_like = {"J": {"anyOf": [STRING, {"type": "array", "items": {"$ref": "#/$defs/J"}}]}}
@@ -506,5 +506,108 @@ def test_formats_of_openapi_generators(rest, mcp, same):
 
 
 def test_types_that_exclude_each_other_accept_nothing():
-    assert canonical({"allOf": [STRING, INTEGER]}, {}) == canonical(False, {})
-    assert canonical({"allOf": [{"enum": [1]}, {"enum": [True, 1]}]}, {}) == {"enum": [1]}
+    assert same({"allOf": [STRING, INTEGER]}, False)
+    assert same({"allOf": [{"enum": [1]}, {"enum": [True, 1]}]}, {"enum": [1]})
+
+
+def linked(count, **last):
+    """Models that each refer to the next four. The last one can have other fields."""
+
+    def model(number):
+        refs = [{"$ref": f"#/$defs/M{(number + step) % count}"} for step in range(1, 5)]
+        links = {f"link{n}": {"anyOf": [ref, NULL]} for n, ref in enumerate(refs)}
+        return {
+            "type": "object",
+            "properties": {"id": INTEGER, **links, **(last if number == count - 1 else {})},
+            "required": ["id"],
+        }
+
+    return {f"M{number}": model(number) for number in range(count)}
+
+
+FIRST = {"$ref": "#/$defs/M0"}
+
+
+def test_models_that_refer_to_each_other_are_read_once(monkeypatch):
+    """Written out in full, 12 of them already have millions of parts."""
+    followed = []
+    resolve = Document._resolve
+    monkeypatch.setattr(
+        Document, "_resolve", lambda self, ref: followed.append(ref) or resolve(self, ref)
+    )
+    subject = recursive_tool(linked(60), FIRST)
+    assert codes(document(linked(60), "M0"), subject) == []
+    assert changes(subject, subject) == ([], 0)
+    # For the input and output of REST, the tool, and both versions of the tool.
+    assert len(followed) == 60 * 8
+
+
+def test_a_change_far_down_in_linked_models_is_reported_once_and_briefly():
+    old = recursive_tool(linked(30), FIRST)
+    wider, other = (recursive_tool(linked(30, id=kind), FIRST) for kind in ({}, STRING))
+    result = compare_tool_versions(old, other)
+    [argument, output] = result.breaking
+    assert output.path.endswith(".id")
+    assert (output.expected, output.actual) == (INTEGER, STRING)
+    for view, kind in ((argument.expected, INTEGER), (argument.actual, STRING)):
+        text = json.dumps(view)
+        assert (text.count('"id"'), json.dumps({"id": kind}) in text) == (1, True)
+        assert len(text) < 500
+    assert compare_tool_versions(old, wider).compatible == ["Argument 'x' accepts more values."]
+    # An argument that only one side has is written out, but not in full.
+    [removed] = compare_tool_versions(old, tool({}, output=old.output_schema)).breaking
+    assert (removed.path, len(json.dumps(removed.expected)) < 5000) == ("arguments.x", True)
+
+
+def test_a_report_shows_only_what_differs():
+    def order(**more):
+        item = {"type": "object", "properties": {"id": INTEGER, "sku": STRING, **more}}
+        return {"type": "object", "properties": {"id": INTEGER, "items": listed(item)}}
+
+    [finding] = compare_tool_versions(
+        tool({"x": order(count=INTEGER)}), tool({"x": order(count=STRING, note=STRING)})
+    ).breaking
+    fields = ({"count": INTEGER}, {"count": STRING, "note": STRING})
+    assert (finding.expected, finding.actual) == tuple(
+        {"properties": {"items": {"items": {"properties": part}}}} for part in fields
+    )
+    many = [
+        tool({"x": {"properties": {f"f{n}": kind for n in range(50)}}})
+        for kind in (INTEGER, STRING)
+    ]
+    [finding] = compare_tool_versions(*many).breaking
+    assert finding.expected["…"] == "There are more differences."
+    assert len(finding.expected["properties"]) == 10
+
+
+def test_a_field_is_ignored_only_where_the_path_says_so():
+    def order(kind):
+        address = {"type": "object", "properties": {"city": kind}}
+        refs = {name: {"$ref": "#/$defs/A"} for name in ("billing", "shipping")}
+        return {"properties": refs, "type": "object", "$defs": {"A": address}}
+
+    openapi = rest_with(output={"$ref": "#/order"}) | {"order": order(INTEGER)}
+    openapi["$defs"] = order(INTEGER)["$defs"]
+    subject = tool({}, output=order(STRING))
+
+    def found(*ignore):
+        return codes(openapi, subject, normalize={"ignore_fields": [*ignore]})
+
+    # Both fields have the same type, which is compared only once unless the paths matter.
+    assert found() == [("output_schema", "output.billing.city")]
+    assert found("billing.city") == [("output_schema", "output.shipping.city")]
+    assert found("shipping.city") == [("output_schema", "output.billing.city")]
+    assert found("billing.city", "shipping.city") == found("city") == []
+
+
+def test_a_union_that_contains_itself_has_an_end():
+    """It has no meaning beyond its other options, and must not make everything compatible."""
+
+    def subject(schema):
+        ref = {"$ref": "#/$defs/U"}
+        defs = {"U": {"anyOf": [ref, schema], "default": "x", "pattern": "a"}}
+        return Tool(name="t", input_schema={"properties": {"x": ref}, "$defs": defs})
+
+    text, number = subject({**STRING, "pattern": "b"}), subject(INTEGER)
+    assert changes(text, text) == ([], 0)
+    assert changes(number, text) == changes(text, number) == (["arguments.x"], 0)

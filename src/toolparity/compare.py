@@ -33,9 +33,13 @@ class Difference:
     actual: Any
 
 
+def without_indexes(path: str) -> str:
+    return _INDEX.sub("", path)
+
+
 def is_ignored(path: str, ignore: list[str]) -> bool:
     """`updated_at` matches at any depth; `customer.updated_at` matches that suffix."""
-    parts = _INDEX.sub("", path).split(".")[1:]
+    parts = without_indexes(path).split(".")[1:]
     return any(parts[-len(entry.split(".")) :] == entry.split(".") for entry in ignore if parts)
 
 
