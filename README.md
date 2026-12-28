@@ -169,7 +169,7 @@ no body otherwise. With `body_arg`, one argument is the whole body, so a case ca
 
 A case without `expect.outcome` means that both interfaces must succeed and agree. Two rejections, for example
 of an expired token, are a failure unless the case declares them. Cases about authentication, authorization or
-tenant isolation must always state the outcome.
+tenant isolation must always state the outcome. `expect: { body: null }` means that both answer without data.
 
 For a write, let each interface use its own record. Otherwise the second call finds what the first one
 left behind:

@@ -204,7 +204,8 @@ class Expectation(StrictModel):
     outcome: Annotated[list[Outcome], BeforeValidator(_as_list), Field(min_length=1)] = Field(
         default_factory=lambda: [Outcome.SUCCESS]
     )
-    # A subset of the normalized response. Lists must match in length.
+    # A subset of the normalized response. Lists must match in length. An explicit null means that
+    # the response must not contain any data.
     body: Any = None
     must_not_contain: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
 
@@ -212,9 +213,13 @@ class Expectation(StrictModel):
     def _check(self) -> Self:
         if Outcome.TRANSPORT_ERROR in self.outcome:
             raise ValueError("transport_error cannot be an expected outcome")
-        if self.body is not None and Outcome.SUCCESS not in self.outcome:
+        if self.checks_body and Outcome.SUCCESS not in self.outcome:
             raise ValueError("'body' is only checked for successful calls")
         return self
+
+    @property
+    def checks_body(self) -> bool:
+        return "body" in self.model_fields_set
 
 
 class Case(StrictModel):

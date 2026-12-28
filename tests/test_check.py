@@ -5,9 +5,10 @@ import asyncio
 import pytest
 
 from tests.conftest import CONTRACT
-from toolparity.config import load_config
-from toolparity.models import Outcome, Status
-from toolparity.runner import Session, run_checks
+from toolparity.config import Case, Expectation, Normalize, load_config
+from toolparity.models import Observation, Outcome, Status
+from toolparity.reporting.html import render
+from toolparity.runner import Session, judge, run_checks
 
 # Every defect in demo/broken.py and the checks that must reveal it, and nothing else.
 BROKEN = {
@@ -286,3 +287,31 @@ def test_a_correct_server_built_with_the_official_sdk_passes(sdk_url, tmp_path):
     results = check(path, sdk_url)
     assert len(results) == 12
     assert {r.id: r.findings for r in results.values() if r.status is not Status.PASSED} == {}
+
+
+def test_an_expected_null_is_not_the_same_as_no_expectation():
+    def verdict(expect, data):
+        case = Case.model_validate({"name": "c", "expect": expect})
+        seen = Observation(outcome=Outcome.SUCCESS, data=data)
+        return [(finding.code, finding.path) for finding in judge(case, seen, seen, Normalize())]
+
+    for data in ({"id": 1}, {}, [], 0, False, ""):
+        assert verdict({"body": None}, data) == [("body", "$")] * 2
+        assert verdict({}, data) == []
+    assert verdict({"body": None}, None) == []
+    # Inside an object, null keeps its meaning: the field is null or missing.
+    assert verdict({"body": {"note": None}}, {"id": 1}) == []
+    with pytest.raises(ValueError, match="only checked for successful calls"):
+        Case.model_validate({"name": "c", "expect": {"outcome": "not_found", "body": None}})
+
+
+def test_reports_tell_an_expected_null_from_no_expectation(fixed_url):
+    config = load_config(CONTRACT, base_url=fixed_url, environ={})
+    for expect in ({}, {"body": None}):
+        config.mappings[0].cases[0].expect = Expectation.model_validate(expect)
+        session = Session(config, ("get_order::admin reads an order",))
+        [result] = asyncio.run(run_checks(session))
+        assert {"outcome": ["success"], "must_not_contain": []} | expect == result.expected
+        assert len(result.findings) == 2 * len(expect)
+        report = session.report("check", 0, [result])
+        assert ("Response includes" in render(report)) == bool(expect)

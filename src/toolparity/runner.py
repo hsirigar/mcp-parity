@@ -160,7 +160,10 @@ async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResul
         identity=case.identity,
         args=case.for_mcp,
         rest_args=case.for_rest if case.for_rest != case.for_mcp else None,
-        expected=case.expect.model_dump(mode="json"),
+        # Without the body if nothing is expected of it, because null is an expectation as well.
+        expected=case.expect.model_dump(
+            mode="json", exclude=None if case.expect.checks_body else {"body"}
+        ),
         rest=rest,
         mcp=mcp,
         findings=findings,
@@ -234,7 +237,7 @@ def _judge_interface(name: str, seen: Observation, case: Case, options: Normaliz
                 hint=_hint(name, seen, case),
             )
         )
-    elif seen.outcome is Outcome.SUCCESS and expect.body is not None:
+    elif seen.outcome is Outcome.SUCCESS and expect.checks_body:
         findings += _judge_body(name, seen, expect, options)
     findings += [
         Finding(
@@ -250,6 +253,13 @@ def _judge_interface(name: str, seen: Observation, case: Case, options: Normaliz
 def _judge_body(
     name: str, seen: Observation, expect: Expectation, options: Normalize
 ) -> list[Finding]:
+    if expect.body is None:
+        if seen.data is None:
+            return []
+        message = f"The {name} response contains data, but the contract says 'body: null'."
+        return [
+            Finding(code="body", message=message, path="$", actual_label=name, actual=seen.data)
+        ]
     # An explicitly expected field is checked even if it is ignored for parity.
     options = options.model_copy(update={"ignore_fields": []})
     return [

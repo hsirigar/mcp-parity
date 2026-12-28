@@ -12,6 +12,8 @@ so when it does.
   exit code 2 and names the case. Add `outcome: success` if that is what you meant.
 - A key that is written twice in the same place of the configuration is an error. Only the last one was used
   before, so an earlier `must_not_contain`, for example, was silently dropped.
+- `expect: { body: null }` means that both responses must be empty. It was treated as if nothing had been said
+  about the body. In the JSON report, `expected` has a `body` only if the case has one.
 
 ## 0.1.3 (2026-12-28)
 

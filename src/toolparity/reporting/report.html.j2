@@ -44,7 +44,7 @@
     {% if result.expected %}
     <div class="pane"><h4>Expected</h4>
       <p>{% for outcome in result.expected.outcome %}<code>{{ outcome }}</code>{% if not loop.last %} or {% endif %}{% endfor %}</p>
-      {% if result.expected.body is not none %}<p class="muted">Response includes</p><pre>{{ result.expected.body | pretty }}</pre>{% endif %}
+      {% if "body" in result.expected %}<p class="muted">Response includes</p><pre>{{ result.expected.body | pretty }}</pre>{% endif %}
       {% if result.expected.must_not_contain %}<p class="muted">Must not contain: {{ result.expected.must_not_contain | join(", ") }}</p>{% endif %}
     </div>
     {% endif %}
