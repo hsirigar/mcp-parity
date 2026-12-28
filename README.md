@@ -1,5 +1,7 @@
 # ToolParity
 
+[![CI](https://github.com/hsirigar/toolparity/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/hsirigar/toolparity/actions/workflows/ci.yml)
+
 **Contract tests that keep an application's REST API and its MCP tools consistent.**
 
 FastAPI 0.169.0 added native MCP support with `app.mcp()`. The
