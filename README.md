@@ -235,6 +235,10 @@ field that can now be missing. Compatible changes, such as a new optional argume
 notes. An answer with an outcome that the contract does not allow is not recorded, but values are recorded
 as they are, so run `check` first.
 
+A new optional field inside an argument is compatible too, even if it has a type. Strictly speaking, a caller
+could already have sent a field of that name with another value, which the earlier version ignored. ToolParity
+assumes that nobody does, because otherwise almost every new field would count as breaking.
+
 - **Read-only.** Only mappings marked `read_only: true` are recorded or replayed. A tool whose own
   annotations say otherwise is refused, and editing a recording cannot get around either rule.
 - **No credentials.** Recordings store the *name* of an identity, never its headers. If a tool returns the
