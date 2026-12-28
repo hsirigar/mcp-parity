@@ -2,8 +2,9 @@
 
 import json
 import re
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 from mcp_types import Tool
 
@@ -12,14 +13,46 @@ from toolparity.config import Mapping, Normalize, RestEndpoint
 from toolparity.models import Finding
 
 Schema = dict[str, Any]
-# Keywords that affect which values are valid. Titles, descriptions, and examples do not.
-_KEYWORDS = [
-    "type", "format", "enum", "pattern", "default",
-    "minimum", "maximum", "exclusiveMinimum", "exclusiveMaximum", "multipleOf",
-    "minLength", "maxLength", "minItems", "maxItems", "uniqueItems",
-]  # fmt: skip
-_LOWER_BOUNDS = {"minimum", "exclusiveMinimum", "minLength", "minItems"}
-_UPPER_BOUNDS = {"maximum", "exclusiveMaximum", "maxLength", "maxItems"}
+# Keywords that do not affect which values are valid. Everything else is compared, so that a
+# keyword this module does not know shows up as a difference instead of being overlooked.
+_ANNOTATIONS = {
+    *("title", "description", "example", "examples", "deprecated", "readOnly", "writeOnly"),
+    *("$schema", "$id", "$comment", "$defs", "definitions", "discriminator", "externalDocs", "xml"),
+}
+# Keywords that contain other schemas: one, a list, or one for each name.
+_ONE = {
+    *("items", "additionalProperties", "propertyNames", "contains", "not", "if", "then", "else"),
+    *("unevaluatedItems", "unevaluatedProperties", "contentSchema"),
+}
+_MANY = {"anyOf", "oneOf", "allOf", "prefixItems"}
+_NAMED = {"properties", "patternProperties", "dependentSchemas"}
+_LOWER_BOUNDS = {"minimum", "exclusiveMinimum", "minLength", "minItems", "minProperties"}
+_UPPER_BOUNDS = {"maximum", "exclusiveMaximum", "maxLength", "maxItems", "maxProperties"}
+# Keywords that can only reject values, so that a schema without them accepts more.
+_RESTRICTIONS = {
+    *_LOWER_BOUNDS,
+    *_UPPER_BOUNDS,
+    *("type", "format", "enum", "pattern", "multipleOf", "uniqueItems", "items", "prefixItems"),
+    *("properties", "required", "additionalProperties", "propertyNames", "not", "anyOf", "allOf"),
+    *("recursive", "$ref"),
+}
+# What callers of a tool depend on. Bounds and defaults of outputs are not compared.
+_OUTPUT_KEYWORDS = {
+    *("type", "enum", "format", "required", "recursive", "$ref", "properties", "patternProperties"),
+    *("items", "prefixItems", "additionalProperties", "propertyNames", "not", *_MANY),
+}
+# Values that restrict nothing, which is the same as leaving the keyword out.
+_DEFAULTS: Schema = {
+    "items": {},
+    "additionalProperties": {},
+    "propertyNames": {},
+    "minLength": 0,
+    "minItems": 0,
+    "minProperties": 0,
+    "uniqueItems": False,
+}
+# The schema that no value matches. JSON Schema also writes it as `false`.
+_NOTHING: Schema = {"not": {}}
 _LEAKED_DEPENDENCY = (
     "If the server should supply this value, clients can now supply or forge it. FastMCP does not "
     "recognise FastAPI's Depends(): use Depends from fastmcp.dependencies for the tool. If the "
@@ -41,16 +74,19 @@ class SchemaChanges:
 
 def canonical(schema: Any, root: Schema, seen: tuple[str, ...] = ()) -> Schema:
     """Inline references and keep only what affects validity, in one consistent form."""
+    if schema is False:
+        return dict(_NOTHING)
     if not isinstance(schema, dict):
         return {}
     if isinstance(ref := schema.get("$ref"), str):
         if ref in seen:
             return {"recursive": ref.rpartition("/")[2]}
-        target: Any = root
-        for part in ref.removeprefix("#/").split("/"):
-            target = target.get(part, {}) if isinstance(target, dict) else {}
+        target = _resolve(ref, root)
+        if target is None:
+            return {"$ref": ref}
         siblings = {key: value for key, value in schema.items() if key != "$ref"}
-        return canonical({**target, **siblings}, root, (*seen, ref))
+        parts = [canonical(target, root, (*seen, ref)), canonical(siblings, root, seen)]
+        return _intersection(parts) if siblings else parts[0]
     if schema.get("nullable") is True:
         return canonical(_with_null(schema), root, seen)
     if isinstance(names := schema.get("type"), list):
@@ -59,33 +95,97 @@ def canonical(schema: Any, root: Schema, seen: tuple[str, ...] = ()) -> Schema:
         outer = {key: value for key, value in schema.items() if key != "allOf"}
         return _intersection([canonical(item, root, seen) for item in [*members, outer]])
 
+    # An array of schemas under `items` is how JSON Schema used to write `prefixItems`.
+    if isinstance(schema.get("items"), list):
+        rest = {k: v for k, v in schema.items() if k not in ("items", "additionalItems")}
+        rest["prefixItems"] = schema["items"]
+        if "additionalItems" in schema:
+            rest["items"] = schema["additionalItems"]
+        return canonical(rest, root, seen)
+
     result: Schema = {
-        key: schema[key] for key in _KEYWORDS if key in schema and schema[key] is not None
+        key: value
+        for key, value in schema.items()
+        if not (key in _ANNOTATIONS or key.startswith("x-") or key == "nullable" or value is None)
     }
     # In OpenAPI 3.0 an exclusive bound is a flag next to the bound itself.
     for flag, bound in (("exclusiveMinimum", "minimum"), ("exclusiveMaximum", "maximum")):
         if isinstance(result.get(flag), bool) and result.pop(flag) and bound in result:
             result[flag] = result.pop(bound)
     if "const" in schema:
+        result.pop("const", None)
         result["enum"] = [schema["const"]]
     if "enum" in result:
         result["enum"] = sorted(result["enum"], key=str)
-        result.pop("type", None)  # Implied by the values.
-    variants = schema.get("anyOf") or schema.get("oneOf")
-    if variants:
-        options: list[Schema] = []
-        for option in (canonical(variant, root, seen) for variant in variants):
-            nested = option["anyOf"] if set(option) == {"anyOf"} else [option]
-            options += [item for item in nested if item not in options]
-        result["anyOf"] = sorted(options, key=lambda item: json.dumps(item, sort_keys=True))
-    if "items" in schema:
-        result["items"] = canonical(schema["items"], root, seen)
-    if isinstance(properties := schema.get("properties"), dict):
-        result["properties"] = {
-            name: canonical(value, root, seen) for name, value in properties.items()
-        }
-        result["required"] = sorted(schema.get("required", []))
+        _tidy_enum(result)
+    if "oneOf" in result and "anyOf" not in result:
+        result["anyOf"] = result.pop("oneOf")
+    result = _with_children(result, lambda child: canonical(child, root, seen))
+    if "anyOf" in result:
+        result["anyOf"] = _options(result["anyOf"])
+    if "properties" in result or "required" in result:
+        result["required"] = sorted(result.get("required", []))
+    # Values that restrict nothing are the same as no keyword at all.
+    for key, nothing in _DEFAULTS.items():
+        if key in result and result[key] == nothing:
+            del result[key]
     return result
+
+
+def _resolve(ref: str, root: Schema) -> Schema | None:
+    """Follow a reference within the document. Anything else stays visible as a reference."""
+    if not ref.startswith("#"):
+        return None
+    target: Any = root
+    for part in ref.removeprefix("#").split("/")[1:]:
+        name = part.replace("~1", "/").replace("~0", "~")
+        if not isinstance(target, dict) or name not in target:
+            return None
+        target = target[name]
+    return target if isinstance(target, dict) else None
+
+
+def _with_children(schema: Schema, change: Callable[[Any], Schema]) -> Schema:
+    """Replace every schema directly inside another one."""
+    result = dict(schema)
+    for key, value in schema.items():
+        if key in _ONE:
+            result[key] = change(value)
+        elif key in _MANY and isinstance(value, list):
+            result[key] = [change(item) for item in value]
+        elif key in _NAMED and isinstance(value, dict):
+            result[key] = {name: change(item) for name, item in value.items()}
+    return result
+
+
+def _tidy_enum(schema: Schema) -> None:
+    """Leave out the type next to `enum`, because the values imply it.
+
+    Booleans keep theirs. Python treats True and 1 as equal, so [0, 1] would match [False, True].
+    """
+    name = schema.pop("type", None)
+    schema["enum"] = [item for item in schema["enum"] if name is None or _has_type(item, name)]
+    if schema["enum"] and all(isinstance(item, bool) for item in schema["enum"]):
+        schema["type"] = "boolean"
+
+
+def _is_in(value: Any, values: list[Any]) -> bool:
+    return any(
+        value == item and isinstance(value, bool) == isinstance(item, bool) for item in values
+    )
+
+
+def _options(options: list[Schema]) -> list[Schema]:
+    """The alternatives of `anyOf` without nesting and repetition, in a fixed order."""
+    result: list[Schema] = []
+    for option in options:
+        nested = option["anyOf"] if set(option) == {"anyOf"} else [option]
+        result += [item for item in nested if item not in result]
+    return sorted(result, key=_sort_key)
+
+
+def _sort_key(schema: Schema) -> str:
+    return json.dumps(schema, sort_keys=True, default=str)
 
 
 def _split_default(schema: Schema, *without: str) -> tuple[Schema, Schema]:
@@ -123,10 +223,19 @@ def _intersection(schemas: list[Schema]) -> Schema:
     """Combine canonical schemas that all apply, as in `allOf`."""
     result: Schema = {}
     conflicts: list[Schema] = []
+    describe_fields = sum("properties" in s or "additionalProperties" in s for s in schemas)
+    prefixes = {
+        len(s.get("prefixItems", [])) for s in schemas if s.keys() & {"items", "prefixItems"}
+    }
     for schema in schemas:
         for key, value in schema.items():
             current: Any = result.get(key)
-            if key not in result or current == value or key == "default":
+            if key == "additionalProperties" and describe_fields > 1:
+                # It is about the fields of its own part only, not of the combination.
+                conflicts.append({key: value, "fields": sorted(schema.get("properties", {}))})
+            elif key == "items" and len(prefixes) > 1:  # The same for the items of an array.
+                conflicts.append({key: value, "after": len(schema.get("prefixItems", []))})
+            elif key not in result or current == value or key == "default":
                 result[key] = value
             elif key == "properties":
                 names = {**current, **value}
@@ -139,7 +248,7 @@ def _intersection(schemas: list[Schema]) -> Schema:
             elif key == "items":
                 result[key] = _intersection([current, value])
             elif key == "enum":
-                result[key] = [item for item in current if item in value]
+                result[key] = [item for item in current if _is_in(item, value)]
             elif key in _LOWER_BOUNDS:
                 result[key] = max(current, value)
             elif key in _UPPER_BOUNDS:
@@ -149,9 +258,9 @@ def _intersection(schemas: list[Schema]) -> Schema:
             else:  # Two patterns, for example. Keep both, so that a difference stays visible.
                 conflicts.append({key: value})
     if "enum" in result:
-        result.pop("type", None)
+        _tidy_enum(result)
     if conflicts:
-        result["allOf"] = sorted(conflicts, key=lambda item: json.dumps(item, sort_keys=True))
+        result["allOf"] = sorted([*result.get("allOf", []), *conflicts], key=_sort_key)
     return result
 
 
@@ -186,7 +295,7 @@ def compare_with_operation(
         if set(wrapped) == {"result"} and "result" not in rest_output.get("properties", {}):
             mcp_output = wrapped["result"]
         renamed = _rename(mcp_output, options.rename_mcp_fields)
-        findings += _compare_outputs(rest_output, renamed, options, "$")
+        findings += _compare_outputs(rest_output, renamed, options)
     return findings
 
 
@@ -261,16 +370,11 @@ def _descend(schema: Schema, path: str | None) -> Schema:
 
 
 def _rename(schema: Schema, names: dict[str, str]) -> Schema:
-    result = dict(schema)
-    if "properties" in schema:
-        result["properties"] = {
-            names.get(name, name): _rename(value, names)
-            for name, value in schema["properties"].items()
-        }
-    if "items" in schema:
-        result["items"] = _rename(schema["items"], names)
-    if "anyOf" in schema:
-        result["anyOf"] = [_rename(option, names) for option in schema["anyOf"]]
+    result = _with_children(schema, lambda child: _rename(child, names))
+    if "properties" in result:
+        result["properties"] = {names.get(k, k): v for k, v in result["properties"].items()}
+    if "required" in result:
+        result["required"] = sorted(names.get(name, name) for name in result["required"])
     return result
 
 
@@ -311,60 +415,133 @@ def _compare_inputs(
     return findings
 
 
-def _only_differences(left: Schema, right: Schema) -> tuple[Schema, Schema]:
+def _only_differences(left: Schema, right: Schema) -> tuple[Any, Any]:
     keys = [key for key in {**left, **right} if left.get(key) != right.get(key)]
-    return {k: left[k] for k in keys if k in left}, {k: right[k] for k in keys if k in right}
+    return (
+        _readable({k: left[k] for k in keys if k in left}),
+        _readable({k: right[k] for k in keys if k in right}),
+    )
 
 
-def _compare_outputs(rest: Schema, mcp: Schema, options: Normalize, path: str) -> list[Finding]:
-    if is_ignored(path, options.ignore_fields):
-        return []
+def _readable(value: Any) -> Any:
+    if value == _NOTHING:
+        return False
+    if isinstance(value, dict):
+        return {key: _readable(item) for key, item in value.items()}
+    return [_readable(item) for item in value] if isinstance(value, list) else value
 
-    def finding(message: str, left: Any, right: Any, at: str = path) -> Finding:
-        return Finding(
-            code="output_schema",
-            message=message,
-            path=f"output{at.removeprefix('$')}",
-            expected_label="REST",
-            actual_label="MCP",
-            expected=left,
-            actual=right,
-        )
 
-    if "properties" in rest and "properties" in mcp:
-        findings: list[Finding] = []
-        for name in {**rest["properties"], **mcp["properties"]}:
-            child = f"{path}.{name}"
-            if is_ignored(child, options.ignore_fields):
+def _compare_outputs(rest: Schema, mcp: Schema, options: Normalize) -> list[Finding]:
+    findings = []
+    for item in _output_differences(rest, mcp, options.ignore_fields):
+        name = item.path.rpartition(".")[2]
+        if item.kind in ("maybe_missing", "always_present"):
+            always, maybe = item.old, item.new
+            if item.kind == "always_present":
+                always, maybe = maybe, always
+            # If null and missing mean the same, a field that can be null can also be missing.
+            if options.null_equals_missing is not False and _allows_null(always):
                 continue
-            left, right = rest["properties"].get(name), mcp["properties"].get(name)
-            if left is None:
-                findings.append(
-                    finding(f"Only the tool declares output field '{name}'.", None, right, child)
-                )
-            elif right is None:
-                findings.append(
-                    finding(f"Only REST declares output field '{name}'.", left, None, child)
-                )
-            else:
-                findings += _compare_outputs(left, right, options, child)
-        return findings
-    if "items" in rest and "items" in mcp:
-        return _compare_outputs(rest["items"], mcp["items"], options, f"{path}[]")
-    left, right = _output_shape(rest), _output_shape(mcp)
-    return [] if left == right else [finding(f"The type of output '{path}' differs.", left, right)]
+            sides = ("REST", "the tool") if item.kind == "maybe_missing" else ("The tool", "REST")
+            message = f"{sides[0]} always returns output field '{name}', but {sides[1]} may not."
+            left, right = item.kind == "maybe_missing", item.kind == "always_present"
+            findings.append(_output_finding(item.path, message, left, right))
+            continue
+        message = {
+            "added": f"Only the tool declares output field '{name}'.",
+            "removed": f"Only REST declares output field '{name}'.",
+            "type": f"The type of output '{item.path}' differs.",
+        }[item.kind]
+        findings.append(_output_finding(item.path, message, item.old, item.new))
+    return findings
+
+
+def _output_finding(path: str, message: str, left: Any, right: Any) -> Finding:
+    return Finding(
+        code="output_schema",
+        message=message,
+        path=f"output{path.removeprefix('$')}",
+        expected_label="REST",
+        actual_label="MCP",
+        expected=_readable(left),
+        actual=_readable(right),
+    )
+
+
+def _allows_null(schema: Schema) -> bool:
+    options = schema.get("anyOf", [schema])
+    return any(option.get("type") == "null" or None in option.get("enum", []) for option in options)
+
+
+# --- Outputs --------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class OutputDifference:
+    kind: Literal["added", "removed", "maybe_missing", "always_present", "type"]
+    path: str
+    old: Any
+    new: Any
 
 
 def _output_shape(schema: Schema) -> Schema:
-    """Callers depend on output types. Bounds and defaults of outputs are not compared."""
-    shape: Schema = {key: schema[key] for key in ("type", "enum", "format") if key in schema}
-    if "properties" in schema:
-        shape["properties"] = {k: _output_shape(v) for k, v in schema["properties"].items()}
-    if "items" in schema:
-        shape["items"] = _output_shape(schema["items"])
-    if "anyOf" in schema:
-        shape["anyOf"] = [_output_shape(option) for option in schema["anyOf"]]
+    relevant = {key: value for key, value in schema.items() if key in _OUTPUT_KEYWORDS}
+    shape = _with_children(relevant, _output_shape)
+    # Whether other fields are forbidden matters to whoever writes an object, not to its reader.
+    if shape.get("additionalProperties") == _NOTHING:
+        del shape["additionalProperties"]
+    if "anyOf" in shape:
+        shape["anyOf"] = _options(shape["anyOf"])
     return shape
+
+
+def _output_differences(
+    old: Schema, new: Schema, ignore: list[str], path: str = "$"
+) -> Iterator[OutputDifference]:
+    if is_ignored(path, ignore):
+        return
+    old, new = _output_shape(old), _output_shape(new)
+    if (inner_old := _unless_null(old)) and (inner_new := _unless_null(new)):
+        yield from _output_differences(inner_old, inner_new, ignore, path)
+        return
+    shared = False
+    if "properties" in old and "properties" in new:
+        shared = True
+        before, after = old.pop("properties"), new.pop("properties")
+        required_before, required_after = old.pop("required", []), new.pop("required", [])
+        for name in {**before, **after}:
+            child = f"{path}.{name}"
+            if is_ignored(child, ignore):
+                continue
+            if name not in after:
+                yield OutputDifference("removed", child, before[name], None)
+            elif name not in before:
+                # The old schema may already have given a type to fields it does not name.
+                others = old.get("additionalProperties", after[name])
+                kind: Literal["type", "added"] = "added" if others == after[name] else "type"
+                yield OutputDifference(kind, child, old.get("additionalProperties"), after[name])
+            else:
+                if name in required_before and name not in required_after:
+                    yield OutputDifference("maybe_missing", child, before[name], after[name])
+                elif name in required_after and name not in required_before:
+                    yield OutputDifference("always_present", child, before[name], after[name])
+                yield from _output_differences(before[name], after[name], ignore, child)
+    for key, suffix in (("items", "[]"), ("additionalProperties", ".*")):
+        if key in old and key in new:
+            shared = True
+            yield from _output_differences(old.pop(key), new.pop(key), ignore, path + suffix)
+    if shared and ("type" in old) != ("type" in new):
+        old.pop("type", None)  # Implied by the fields or items that both describe.
+        new.pop("type", None)
+    if old != new:
+        yield OutputDifference("type", path, old, new)
+
+
+def _unless_null(schema: Schema) -> Schema | None:
+    """The schema inside an optional one, such as `anyOf: [order, null]`."""
+    options = schema.get("anyOf", [])
+    others = [option for option in options if option != {"type": "null"}]
+    return others[0] if set(schema) == {"anyOf"} and (len(others), len(options)) == (1, 2) else None
 
 
 # --- A tool versus its recorded version -----------------------------------------------------
@@ -373,7 +550,18 @@ def _output_shape(schema: Schema) -> Schema:
 def compare_tool_versions(old: Tool, new: Tool) -> SchemaChanges:
     changes = SchemaChanges()
     _input_changes(_tool_parameters(old), _tool_parameters(new), changes)
-    _output_changes(_tool_output(old, None), _tool_output(new, None), "output", changes)
+    for item in _output_differences(_tool_output(old, None), _tool_output(new, None), []):
+        name, path = item.path.rpartition(".")[2], f"output{item.path.removeprefix('$')}"
+        if item.kind == "added":
+            changes.compatible.append(f"Output field '{name}' was added.")
+        elif item.kind == "always_present":
+            changes.compatible.append(f"Output field '{name}' is now always present.")
+        elif item.kind == "maybe_missing":
+            _breaking(changes, path, f"Output field '{name}' can now be missing.", True, False)
+        elif item.kind == "removed":
+            _breaking(changes, path, f"Output field '{name}' was removed.", item.old, None)
+        else:
+            _breaking(changes, path, "The output type changed.", item.old, item.new)
     if (old.description or "") != (new.description or ""):
         changes.compatible.append("The tool description changed, which can affect tool selection.")
     return changes
@@ -422,22 +610,28 @@ def _input_changes(
 
 def _accepts_all(new: Schema, old: Schema) -> bool:
     """Whether every value that `old` accepts is accepted by `new`. In doubt, the answer is no."""
-    if new == old:
+    if new == old or old == _NOTHING:
         return True
     if "anyOf" in old:
         shared = {key: value for key, value in old.items() if key != "anyOf"}
-        return all(_accepts_all(new, {**shared, **option}) for option in old["anyOf"])
+        return all(_accepts_all(new, _intersection([shared, item])) for item in old["anyOf"])
     if "anyOf" in new:
         shared = {key: value for key, value in new.items() if key != "anyOf"}
-        return any(_accepts_all({**shared, **option}, old) for option in new["anyOf"])
+        return any(_accepts_all(_intersection([shared, item]), old) for item in new["anyOf"])
     # Not a constraint, but a different default changes calls that leave the argument out.
     if old.get("default") != new.get("default"):
         return False
-    return all(_keeps(key, new[key], old) for key in new if key != "default")
+    if old.keys() - new.keys() - _RESTRICTIONS - {"default"}:
+        return False
+    # `items` applies to what `prefixItems` leaves over, so its meaning changes with it.
+    if "items" in new and len(old.get("prefixItems", [])) != len(new.get("prefixItems", [])):
+        return False
+    return all(_keeps(key, new, old) for key in new if key != "default")
 
 
-def _keeps(key: str, limit: Any, old: Schema) -> bool:
+def _keeps(key: str, new: Schema, old: Schema) -> bool:
     """Whether one keyword of the new schema rules out nothing that the old schema accepts."""
+    limit = new[key]
     if key == "type":
         if "enum" in old:
             return all(_has_type(value, limit) for value in old["enum"])
@@ -447,15 +641,32 @@ def _keeps(key: str, limit: Any, old: Schema) -> bool:
     if key not in old:
         return False
     if key == "enum":
-        return all(value in limit for value in old["enum"])
+        return all(_is_in(value, limit) for value in old["enum"])
     if key in _LOWER_BOUNDS:
         return bool(old[key] >= limit)
     if key in _UPPER_BOUNDS:
         return bool(old[key] <= limit)
-    if key == "items":
-        return _accepts_all(limit, old["items"])
+    if key in ("items", "propertyNames"):
+        return _accepts_all(limit, old[key])
+    if key == "prefixItems":
+        return len(limit) == len(old[key]) and all(map(_accepts_all, limit, old[key]))
     if key == "properties":
-        return all(name in limit and _accepts_all(limit[name], old[key][name]) for name in old[key])
+        # A new optional field is compatible, unless the old schema gave such fields a type.
+        others = old.get("additionalProperties")
+        if others is None and old.keys() & {"allOf", "patternProperties"}:
+            others = {}  # Such fields may have a type. Only one that accepts everything is safe.
+        return all(
+            name in limit and _accepts_all(limit[name], item) for name, item in old[key].items()
+        ) and all(
+            name in old[key] or others is None or _accepts_all(item, others)
+            for name, item in limit.items()
+        )
+    if key == "additionalProperties":
+        named = new.get("properties", {})
+        return _accepts_all(limit, old[key]) and all(
+            name in named or _accepts_all(limit, item)
+            for name, item in old.get("properties", {}).items()
+        )
     return bool(old[key] == limit)
 
 
@@ -466,20 +677,3 @@ def _has_type(value: Any, name: str) -> bool:
         return isinstance(value, int | float)
     types: dict[str, type] = {"string": str, "integer": int, "array": list, "object": dict}
     return name in types and isinstance(value, types[name])
-
-
-def _output_changes(old: Schema, new: Schema, path: str, changes: SchemaChanges) -> None:
-    if "properties" in old and "properties" in new:
-        for name in {**old["properties"], **new["properties"]}:
-            child = f"{path}.{name}"
-            if name not in new["properties"]:
-                message = f"Output field '{name}' was removed."
-                _breaking(changes, child, message, old["properties"][name], None)
-            elif name not in old["properties"]:
-                changes.compatible.append(f"Output field '{name}' was added.")
-            else:
-                _output_changes(old["properties"][name], new["properties"][name], child, changes)
-    elif "items" in old and "items" in new:
-        _output_changes(old["items"], new["items"], f"{path}[]", changes)
-    elif (before := _output_shape(old)) != (after := _output_shape(new)):
-        _breaking(changes, path, "The output type changed.", before, after)

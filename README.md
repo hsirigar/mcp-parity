@@ -191,9 +191,10 @@ toolparity record --config parity.yaml
 toolparity replay --config parity.yaml --base-url https://staging.example.com
 ```
 
-It reports changed values, changed outcomes, removed tools, and breaking schema changes. Compatible
-changes, such as a new optional argument or a wider limit, are notes. An answer with an outcome that the
-contract does not allow is not recorded, but values are recorded as they are, so run `check` first.
+It reports changed values, changed outcomes, removed tools, and breaking schema changes, such as an output
+field that can now be missing. Compatible changes, such as a new optional argument or a wider limit, are
+notes. An answer with an outcome that the contract does not allow is not recorded, but values are recorded
+as they are, so run `check` first.
 
 - **Read-only.** Only mappings marked `read_only: true` are recorded or replayed. A tool whose own
   annotations say otherwise is refused, and editing a recording cannot get around either rule.
@@ -253,8 +254,8 @@ The broken app refuses requests that do not come from the loopback interface. Do
   and `rest_args` and `mcp_args` where a write only works once.
 - Credentials are static headers. There is no OAuth flow; put a valid token in an environment variable.
 - MCP error outcomes depend on message text, because the protocol has no error categories for tools.
-- The schema check needs an OpenAPI document. Set `check_schema: false` without one. It compares common
-  JSON Schema keywords, not every one.
+- The schema check needs an OpenAPI document. Set `check_schema: false` without one. It does
+  not interpret every JSON Schema keyword: any difference in one that it does not know is reported.
 - A passing contract covers the cases you wrote. It is not a security audit.
 
 ## Related tools
@@ -262,9 +263,9 @@ The broken app refuses requests that do not come from the loopback interface. Do
 If you only need to notice when an MCP server changes, tools such as
 [mcp-contract](https://github.com/gulmezeren2-byte/mcp-contract),
 [mcpact](https://github.com/jacquesbagui/mcpact), and
-[trip-test](https://github.com/arjav1528/MCP-Tester) compare a server with its own earlier version. MCP
-Parity is for applications that offer the same operations over REST and MCP: it checks that both give the
-same answers and enforce the same rules.
+[trip-test](https://github.com/arjav1528/MCP-Tester) compare a server with its own earlier version.
+ToolParity is for applications that offer the same operations over REST and MCP: it checks that both give
+the same answers and enforce the same rules.
 
 ## Development
 

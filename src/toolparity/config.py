@@ -30,6 +30,7 @@ SECURITY_DIMENSIONS = {
     Dimension.TENANT_ISOLATION,
 }
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+_YAML_TOKEN = re.compile(r"('(?:<[a-z -]+>|[^\w\s]|\\t)')")
 _PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
 
 
@@ -145,7 +146,8 @@ class RestEndpoint(StrictModel):
     arg_names: dict[str, str] = Field(default_factory=dict)
     # Arguments sent in the query string of a POST, PUT, or PATCH instead of the JSON body.
     query_args: list[str] = Field(default_factory=list)
-    # An argument whose value is the entire JSON body.
+    # An argument whose value is the entire JSON body. Without one, the body is an object of all
+    # remaining arguments, which can be empty.
     body_arg: str | None = None
     result_path: str | None = None
 
@@ -305,6 +307,31 @@ def _expand(value: Any, environ: MappingABC[str, str]) -> Any:
     return _ENV.sub(replace, value)
 
 
+def _yaml_problem(exc: Exception) -> str:
+    """Describe a YAML error without quoting the file, which can contain credentials.
+
+    PyYAML shows the line itself, and names such as an alias or a tag. Only its own token names
+    and single punctuation characters are kept, because these are often what helps.
+    """
+    if not isinstance(exc, yaml.MarkedYAMLError) or not exc.problem:
+        return "it contains a value or character that cannot be read"
+    parts = _YAML_TOKEN.split(exc.problem)
+    parts[::2] = [re.sub(r"[\"'].*", "(hidden)", part, flags=re.DOTALL) for part in parts[::2]]
+    line = f"line {exc.problem_mark.line + 1}: " if exc.problem_mark else ""
+    return line + "".join(parts)
+
+
+def _setting(location: tuple[str | int, ...]) -> str:
+    """Name a setting. After a forgotten colon, a credential can be part of a name."""
+    parts = [str(part) for part in location]
+    if parts[:1] == ["identities"]:
+        known = Identity.model_fields
+        parts[2:] = [part if part in known else "(hidden)" for part in parts[2:]]
+        if parts[2:] == ["(hidden)"]:
+            parts[2] = f"(hidden, expected one of: {', '.join(known)})"
+    return ".".join(parts) or "(top level)"
+
+
 def load_config(
     path: Path,
     *,
@@ -317,8 +344,8 @@ def load_config(
         raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)  # noqa: S506
     except OSError as exc:
         raise ConfigError(f"cannot read {path}: {exc.strerror}") from exc
-    except (yaml.YAMLError, UnicodeDecodeError) as exc:
-        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+    except (yaml.YAMLError, ValueError) as exc:  # PyYAML lets some ValueErrors through.
+        raise ConfigError(f"{path} is not valid YAML: {_yaml_problem(exc)}") from None
     if not isinstance(raw, dict):
         raise ConfigError(f"{path} must contain a YAML mapping")
     target = raw.get("target")
@@ -330,7 +357,7 @@ def load_config(
     except ValidationError as exc:
         # `input` is left out: it can contain credentials.
         problems = [
-            f"  {'.'.join(str(part) for part in error['loc']) or '(top level)'}: {error['msg']}"
+            f"  {_setting(error['loc'])}: {error['msg']}"
             for error in exc.errors(include_input=False, include_url=False)
         ]
         raise ConfigError(f"{path} is not a valid configuration:\n" + "\n".join(problems)) from None

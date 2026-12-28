@@ -70,4 +70,7 @@ def build_request(endpoint: RestEndpoint, args: dict[str, Any]) -> tuple[str, di
             fields[name] = value
         elif value is not None:
             query[name] = value
-    return path, query, body if endpoint.body_arg else (fields or None)
+    if not endpoint.body_arg and endpoint.has_body:
+        # Even without fields: an endpoint whose fields are all optional still needs an object.
+        body = fields
+    return path, query, body

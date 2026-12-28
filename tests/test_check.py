@@ -107,6 +107,10 @@ mappings:
       - {name: ok, args: {product_name: a, units: 2, currency: USD}, expect: {body: {price: 5}}}
       - {name: bad, args: {product_name: a, units: 0}, expect: {outcome: invalid_input}}
       - {name: no expectation, args: {product_name: a, units: 1}}
+  - name: search
+    rest: {method: POST, path: /search}
+    mcp: {tool: search}
+    cases: [{name: only defaults, expect: {body: {limit: 10}}}]
   - name: slow
     rest: {path: /slow}
     mcp: {tool: slow}
@@ -153,6 +157,11 @@ def test_an_unrelated_app_with_bodies_envelopes_and_renamed_fields(extra):
     for name in ("tool schema matches OpenAPI", "ok", "bad", "no expectation"):
         result = extra[f"quote::{name}"]
         assert (result.status, result.findings) == (Status.PASSED, [])
+
+
+def test_a_body_whose_fields_are_all_optional(extra):
+    assert extra["search::only defaults"].findings == []
+    assert extra["search::tool schema matches OpenAPI"].findings == []
 
 
 def test_timeouts_are_reported_for_both_interfaces(extra):

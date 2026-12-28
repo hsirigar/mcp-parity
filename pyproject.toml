@@ -1,11 +1,12 @@
 [project]
 name = "toolparity"
-version = "0.1.0"
+version = "0.1.1"
 description = "Contract tests that keep an application's REST API and MCP tools consistent."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
+authors = [{ name = "Hasini Sirigari" }]
 keywords = ["mcp", "fastapi", "contract-testing", "rest", "agents"]
 classifiers = [
     "Development Status :: 3 - Alpha",

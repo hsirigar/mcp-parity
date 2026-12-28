@@ -41,6 +41,21 @@ def quote(
     return {"product_name": product_name, "price": units * 2.5, "currency": currency}
 
 
+class SearchRequest(BaseModel):
+    text: str = ""
+    limit: int = 10
+
+
+@app.post("/search")
+def search(body: SearchRequest) -> SearchRequest:
+    return body
+
+
+@mcp.tool(name="search")
+def search_tool(text: str = "", limit: int = 10) -> SearchRequest:
+    return SearchRequest(text=text, limit=limit)
+
+
 @app.get("/slow")
 def slow() -> int:
     time.sleep(3)

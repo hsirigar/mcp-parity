@@ -89,6 +89,31 @@ def test_errors_do_not_reveal_credentials(tmp_path):
     )
 
 
+@pytest.mark.parametrize(
+    ("identity", "message"),
+    [
+        ('{bearer_token: "sk-SECRET-123" x}', "line 4: expected ',' or '}', but got '<scalar>'"),
+        ("{bearer_token: *sk-SECRET-123}", "line 4: found undefined alias (hidden)"),
+        ("{bearer_token: !sk-SECRET-123 x}", "constructor for the tag (hidden)"),
+        ("{bearer_token: !!int sk-SECRET-123}", "a value or character that cannot be read"),
+        ("{bearer_token: @sk-SECRET-123}", "line 4: found character '@' that cannot start"),
+        ('{bearer_token: "sk-SECRET-123}', "line 5: found unexpected end of stream"),
+        ("{bearer_token: sk-SECRET-123\0}", "a value or character that cannot be read"),
+        # A forgotten colon makes the token part of a name.
+        ("{bearer_token sk-SECRET-123}", "expected one of: bearer_token, headers"),
+        ("{headers: {X-Key sk-SECRET-123}}", "identities.a.headers.(hidden): Input should be"),
+    ],
+)
+def test_broken_yaml_is_explained_without_quoting_it(tmp_path, identity, message):
+    path = tmp_path / "parity.yaml"
+    path.write_text(f"version: 1\nname: t\nidentities:\n  a: {identity}\n")
+    with pytest.raises(ConfigError) as caught:
+        load_config(path)
+    assert message in str(caught.value)
+    # The cause would be part of a traceback.
+    assert "SECRET" not in f"{caught.value}{caught.value.__cause__}"
+
+
 def test_mapping_normalization_extends_the_global_settings(tmp_path):
     path = write(tmp_path, normalize={"ignore_fields": ["a"], "ignore_order": True})
     config = load_config(path)

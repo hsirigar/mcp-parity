@@ -25,7 +25,7 @@ def codes(openapi, tool_, **mapping):
         {"name": "m", "rest": {"path": "/a/{id}"}, "mcp": {"tool": "t"}} | mapping
     )
     operation = find_operation(openapi, entry.rest)
-    findings = compare_with_operation(openapi, operation, tool_, entry, Normalize())
+    findings = compare_with_operation(openapi, operation, tool_, entry, entry.normalize)
     return [(finding.code, finding.path) for finding in findings]
 
 
@@ -131,6 +131,10 @@ STRING, NULL = {"type": "string"}, {"type": "null"}
          {"type": "integer", "minimum": 0}),
         # Every part of allOf applies.
         ({"allOf": [STRING, {"maxLength": 5}]}, {**STRING, "maxLength": 5}),
+        ({"type": "array", "items": [STRING, {"type": "integer"}], "additionalItems": False},
+         {"type": "array", "prefixItems": [STRING, {"type": "integer"}], "items": False}),
+        ({"type": "array", "items": {}, "uniqueItems": False, "minItems": 0}, {"type": "array"}),
+        ({"type": "object", "additionalProperties": True, "x-order": 1}, {"type": "object"}),
         ({"allOf": [{"minimum": 1}, {"minimum": 3}], "type": "integer"},
          {"type": "integer", "minimum": 3}),
         ({"allOf": [{"type": "object", "properties": {"a": STRING}, "required": ["a"]},
@@ -175,3 +179,169 @@ def test_only_changes_that_reject_earlier_values_are_breaking(narrow, wide):
 def test_a_changed_default_is_breaking():
     old, new = {**INTEGER, "default": 10}, {**INTEGER, "default": 100}
     assert changes(tool({"x": old}), tool({"x": new})) == (["arguments.x"], 0)
+
+
+def dictionary(value):
+    return {"type": "object", "additionalProperties": value}
+
+
+def listed(items):
+    return {"type": "array", "items": items}
+
+
+def pair(*items):
+    return {"type": "array", "prefixItems": list(items), "minItems": 2, "maxItems": 2}
+
+
+def rest_with(argument=None, output=None):
+    """An OpenAPI document with one optional argument, `x`, and a response."""
+    parameters = [{"in": "query", "name": "x", "schema": argument}] if argument else []
+    content = {"application/json": {"schema": output}} if output else {}
+    operation = {"parameters": parameters, "responses": {"200": {"content": content}}}
+    return {"paths": {"/a/{id}": {"get": operation}}}
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        (dictionary(INTEGER), dictionary(STRING)),
+        (dictionary(INTEGER), {"type": "object"}),
+        (pair(INTEGER, STRING), pair(STRING, STRING)),
+        (listed([INTEGER, STRING]), listed([STRING, STRING])),
+        (listed(dictionary(INTEGER)), listed(dictionary(STRING))),
+        ({**OBJECT, "additionalProperties": INTEGER}, {**OBJECT, "additionalProperties": STRING}),
+        ({"anyOf": [dictionary(INTEGER), NULL]}, {"anyOf": [dictionary(STRING), NULL]}),
+        ({"oneOf": [STRING, INTEGER], "anyOf": [{}]}, {"oneOf": [STRING, NULL], "anyOf": [{}]}),
+        ({"enum": [0, 1]}, {"enum": [False, True]}),
+        ({"$ref": "#/components/schemas/Missing"}, {"$ref": "other.json#/Order"}),
+        ({"$ref": "#/components/schemas/Missing"}, STRING),
+    ],
+)  # fmt: skip
+def test_a_different_type_is_noticed_everywhere(one, other):
+    for left, right in ((one, other), (other, one)):
+        assert codes(rest_with(left), tool({"x": right})) == [("argument_schema", "arguments.x")]
+        [(code, _)] = codes(rest_with(output=left), tool({}, output=right))
+        assert code == "output_schema"
+        assert changes(tool({}, output=left), tool({}, output=right))[0] != []
+    # At least one direction rejects earlier values. Both do unless one is a wider type.
+    breaking = [
+        changes(tool({"x": left}), tool({"x": right}))[0]
+        for left, right in ((one, other), (other, one))
+    ]
+    assert ["arguments.x"] in breaking
+
+
+@pytest.mark.parametrize(
+    "keyword",
+    [{"propertyNames": {"enum": ["a"]}}, {"maxProperties": 3}, {"not": OBJECT}, {"madeUp": 1}],
+)
+def test_a_keyword_that_only_one_schema_has_is_a_difference(keyword):
+    plain, limited = dictionary(INTEGER), dictionary(INTEGER) | keyword
+    assert codes(rest_with(plain), tool({"x": limited})) == [("argument_schema", "arguments.x")]
+    assert changes(tool({"x": plain}), tool({"x": limited})) == (["arguments.x"], 0)
+    # Without a limit more values are accepted, but nobody can say that of an unknown keyword.
+    relaxed = ([], 1) if "madeUp" not in keyword else (["arguments.x"], 0)
+    assert changes(tool({"x": limited}), tool({"x": plain})) == relaxed
+
+
+@pytest.mark.parametrize("group", ["$ref", "anyOf", "allOf"])
+def test_keywords_next_to_a_group_apply_as_well(group):
+    text = {"type": "string", "minLength": 1}
+    schema = {"$ref": "#/$defs/T"} if group == "$ref" else {group: [text]}
+
+    def with_limit(number):
+        properties = {"x": {**schema, "minLength": number}}
+        return tool({}).model_copy(
+            update={"input_schema": {"properties": properties, "$defs": {"T": text}}}
+        )
+
+    assert changes(with_limit(5), with_limit(3)) == ([], 1)
+    assert changes(with_limit(3), with_limit(5)) == (["arguments.x"], 0)
+    # The limit of the group itself is the stricter one here.
+    assert canonical(with_limit(0).input_schema["properties"]["x"], {"$defs": {"T": text}}) in (
+        text,
+        {"anyOf": [text]},
+    )
+
+
+def test_a_type_that_contradicts_some_enum_values():
+    root = {}
+    assert canonical({"allOf": [{"enum": ["a", 0]}, STRING]}, root) == {"enum": ["a"]}
+    text, number = ({"allOf": [{"enum": ["a", 0]}, kind]} for kind in (STRING, INTEGER))
+    assert changes(tool({"x": text}), tool({"x": number})) == (["arguments.x"], 0)
+
+
+CLOSED = {**OBJECT, "additionalProperties": False}
+
+
+@pytest.mark.parametrize(
+    ("narrow", "wide"),
+    [
+        (dictionary(INTEGER), dictionary({"type": "number"})),
+        (dictionary(INTEGER), {"type": "object"}),
+        (CLOSED, OBJECT),
+        (CLOSED, {**OBJECT, "additionalProperties": INTEGER}),
+        (pair(INTEGER, STRING), pair({"type": "number"}, STRING)),
+        (pair(INTEGER, STRING), {"type": "array"}),
+    ],
+)
+def test_wider_dictionaries_and_tuples_are_compatible(narrow, wide):
+    assert changes(tool({"x": narrow}), tool({"x": wide})) == ([], 1)
+    assert changes(tool({"x": wide}), tool({"x": narrow})) == (["arguments.x"], 0)
+
+
+def test_naming_a_field_is_breaking_if_it_changes_its_type():
+    def fields(**properties):
+        return {**dictionary(INTEGER), "properties": properties, "required": []}
+
+    old, same, different = fields(a=STRING), fields(a=STRING, b=INTEGER), fields(a=STRING, b=STRING)
+    assert changes(tool({"x": old}), tool({"x": same})) == ([], 1)
+    assert changes(tool({"x": old}), tool({"x": different})) == (["arguments.x"], 0)
+    assert changes(tool({}, output=old), tool({}, output=same)) == ([], 1)
+    assert changes(tool({}, output=old), tool({}, output=different)) == (["output.b"], 0)
+
+
+@pytest.mark.parametrize(
+    ("wrap", "path"),
+    [
+        (lambda schema: schema, "output.a"),
+        (listed, "output[].a"),
+        (dictionary, "output.*.a"),
+        (lambda schema: {"properties": {"m": {"anyOf": [schema, NULL]}}}, "output.m.a"),
+    ],
+    ids=["object", "list", "dictionary", "optional"],
+)  # fmt: skip
+def test_an_output_field_that_can_be_missing(wrap, path):
+    always, maybe = wrap(OBJECT), wrap({**OBJECT, "required": []})
+    assert changes(tool({}, output=always), tool({}, output=maybe)) == ([path], 0)
+    assert changes(tool({}, output=maybe), tool({}, output=always)) == ([], 1)
+    assert codes(rest_with(output=always), tool({}, output=maybe)) == [("output_schema", path)]
+    assert codes(rest_with(output=maybe), tool({}, output=always)) == [("output_schema", path)]
+
+
+def test_a_field_that_can_be_null_can_also_be_missing_unless_configured_otherwise():
+    nullable = {**OBJECT, "properties": {"a": OPTIONAL}}
+    openapi, subject = rest_with(output=nullable), tool({}, output={**nullable, "required": []})
+    entry = Mapping.model_validate({"name": "m", "rest": {"path": "/a/{id}"}, "mcp": {"tool": "t"}})
+    operation = find_operation(openapi, entry.rest)
+    for setting, count in ((None, 0), (False, 1)):
+        options = Normalize(null_equals_missing=setting)
+        assert len(compare_with_operation(openapi, operation, subject, entry, options)) == count
+
+
+def test_renamed_and_ignored_output_fields():
+    openapi = rest_with(output={"type": "array", "items": OBJECT | {"required": ["a"]}})
+    renamed = {"type": "object", "properties": {"b": STRING}, "required": ["b"]}
+    subject = tool({}, output={"type": "array", "items": renamed})
+    assert codes(openapi, subject) != []
+    assert codes(openapi, subject, normalize={"rename_mcp_fields": {"b": "a"}}) == []
+    assert codes(openapi, subject, normalize={"ignore_fields": ["a", "b"]}) == []
+
+
+def test_parts_of_all_of_that_forbid_other_fields_are_not_merged():
+    parts = {"allOf": [CLOSED, {"type": "object", "properties": {"b": STRING}}]}
+    merged = {"type": "object", "properties": {"a": STRING, "b": STRING}, "required": ["a"]}
+    assert canonical(parts, {}) != canonical({**merged, "additionalProperties": False}, {})
+    assert canonical(parts, {}) != canonical(merged, {})
+    # Such parts must not get in the way of renaming.
+    assert codes(rest_with(output=parts), tool({}, output=parts)) == []

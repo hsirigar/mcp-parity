@@ -1,15 +1,19 @@
-import time
+from collections import Counter
 from itertools import permutations
 from random import Random
 
 import pytest
 
+import toolparity.compare as compare_module
 from toolparity.compare import compare
 from toolparity.config import Normalize
 
 
 def paths(expected, actual, *, subset=False, **options):
-    return [d.path for d in compare(expected, actual, Normalize(**options), subset=subset)]
+    return [
+        d.path
+        for d in compare_module.compare(expected, actual, Normalize(**options), subset=subset)
+    ]
 
 
 @pytest.mark.parametrize(
@@ -131,17 +135,36 @@ def test_unordered_lists_are_equal_exactly_if_some_order_makes_them_equal():
     [{}, {"float_tolerance": 0.01}, {"subset": True}],
     ids=["exact", "tolerance", "subset"],
 )
-def test_large_lists_that_differ_everywhere_are_fast(options):
-    left = [{"tenant": "a", "id": n, "total": n * 7} for n in range(600)]
+def test_the_work_for_large_lists_that_differ_everywhere_is_limited(options, monkeypatch):
+    calls = Counter()
+
+    def count(name):
+        original = getattr(compare_module, name)
+
+        def counted(*args, **kwargs):
+            calls[name] += 1
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(compare_module, name, counted)
+
+    count("compare")
+    count("_equal")
+    size = 200
+    left = [{"tenant": "a", "id": n, "total": n * 7} for n in range(size)]
     right = [row | {"total": row["total"] + 0.5} for row in reversed(left)]
-    same = [{"tenant": "a", "id": 0, "total": 1}] * 600
-    started = time.perf_counter()
     found = paths(left, right, ignore_order=True, **options)
-    assert len(paths(same, same[:300] + right[:300], ignore_order=True, **options)) > 0
-    # About 0.2 seconds. Comparing every row with every other one in full takes several.
-    assert time.perf_counter() - started < 2
     assert {path.rpartition(".")[2] for path in found} == {"total"}
-    assert len(found) == 600
+    assert len(found) == size
+    # Counting work instead of time gives the same result on every computer. Comparing two rows
+    # in full takes four calls, and only a few rows for each row may need that.
+    assert calls["compare"] <= 10 * size
+    assert calls["_equal"] <= 4 * size**2
+
+    calls.clear()
+    same = [{"tenant": "a", "id": 0, "total": 1}] * size
+    assert paths(same, same[: size // 2] + right[: size // 2], ignore_order=True, **options)
+    assert calls["compare"] <= 10 * size
+    assert calls["_equal"] <= 4 * size**2
 
 
 def test_ignored_fields_match_by_name_or_path_suffix():
