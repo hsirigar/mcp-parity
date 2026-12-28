@@ -32,6 +32,8 @@ so when it does.
   ignored. If a recording contains timestamps with more digits, record it again.
 - An object in a query string or path is sent as JSON, such as `{"a":[1,true,null]}`. It was sent as Python
   text. In a path, `true` and `null` were written as `True` and `None`.
+- Control codes in a response, for example in a field name, are written out in the terminal, such as `\x1b`.
+  They were printed as they are, so a response could change colours or hide lines of the report.
 - With a `float_tolerance`, a large id written as an integer by one interface and as a decimal number by the
   other could be equal to its neighbour. Integers are now compared exactly in that case too.
 

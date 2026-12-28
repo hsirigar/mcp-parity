@@ -15,13 +15,13 @@ from typing import Any
 
 import click
 from rich.console import Console
-from rich.markup import escape
 
 from toolparity import __version__
 from toolparity.config import load_config
 from toolparity.errors import ConfigError, ParityError, TargetError
 from toolparity.models import CheckResult
 from toolparity.reporting import html, junit, terminal
+from toolparity.reporting.terminal import escape
 from toolparity.runner import Session, run_checks
 from toolparity.timemachine import load_recording, record, replay, save_recording
 

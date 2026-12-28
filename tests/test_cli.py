@@ -1,5 +1,6 @@
 """The installed command: exit codes and consistent reports."""
 
+import io
 import json
 import re
 import subprocess
@@ -10,11 +11,21 @@ from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
+from rich.console import Console
 
 from tests.conftest import CONTRACT
 from toolparity.cli import main
-from toolparity.models import CheckResult, Dimension, Kind, Observation, Outcome, Report, Status
-from toolparity.reporting import html, junit
+from toolparity.models import (
+    CheckResult,
+    Dimension,
+    Finding,
+    Kind,
+    Observation,
+    Outcome,
+    Report,
+    Status,
+)
+from toolparity.reporting import html, junit, terminal
 
 COMMAND = str(Path(sys.executable).parent / "toolparity")
 
@@ -155,3 +166,50 @@ def test_the_full_matrix_fits_an_80_column_terminal(fixed_url):
         "Replay",
     ]
     assert "list_customer_orders " in result.stdout
+
+
+def test_a_response_cannot_control_the_terminal():
+    codes = "a\x1b[2J\x1b]0;title\x07\r\x08\x7f\x9b1mz"
+    seen = Observation(outcome=Outcome.SUCCESS, data={codes: codes})
+    failed = Observation(outcome=Outcome.FORBIDDEN, message=codes)
+    text = {"code": "body", "message": codes, "path": codes, "hint": codes}
+    result = CheckResult(
+        id=codes,
+        mapping=codes,
+        name=codes,
+        kind=Kind.REPLAY,
+        dimension=Dimension.RESPONSE,
+        status=Status.FAILED,
+        tool=codes,
+        identity=codes,
+        args={codes: codes},
+        rest_args={codes: [codes]},
+        expected={"outcome": ["success"]},
+        rest=seen,
+        mcp=failed,
+        recorded=seen,
+        findings=[
+            Finding(**text, expected=codes, actual={codes: codes}),
+            Finding(**text, expected_label=codes, actual_label=codes, expected=[codes], actual=1),
+        ],
+        notes=[codes, "first\r\nsecond"],
+    )
+    report = Report(
+        toolkit_version="0",
+        name=codes,
+        command="check",
+        generated_at=datetime.now(UTC),
+        duration_ms=1,
+        rest_url="http://localhost",
+        mcp_url="http://localhost",
+        results=[result],
+    )
+    for color in (None, "truecolor"):
+        output = io.StringIO()
+        console = Console(file=output, width=400, color_system=color, force_terminal=bool(color))
+        terminal.render(report, console, verbose=True)
+        # What is left after the colours of ToolParity itself.
+        shown = re.sub(r"\x1b\[[\d;]*m", "", output.getvalue())
+        assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", shown)
+        assert r"a\x1b[2J\x1b]0;title\x07\x0d\x08\x7f\x9b1mz" in shown
+        assert "first" in shown

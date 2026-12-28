@@ -1,11 +1,12 @@
 """Terminal output."""
 
 import json
+import re
 from typing import Any
 
 from rich import box
 from rich.console import Console, Group
-from rich.markup import escape
+from rich.markup import escape as escape_markup
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -20,8 +21,20 @@ _STYLES = {
     Status.SKIPPED: ("SKIP", "dim"),
 }
 _CELL_STYLES = {"passed": "green", "failed": "bold red", "empty": "dim"}
+# Everything that a terminal could act on, except for line breaks and tabs.
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _MAX_VALUE = 240
 _MAX_FINDINGS = 6
+
+
+def visible(text: str) -> str:
+    """Write out control codes. A response could use them to change what the terminal shows."""
+    return _CONTROL.sub(lambda code: f"\\x{ord(code[0]):02x}", text.replace("\r\n", "\n"))
+
+
+def escape(text: str) -> str:
+    """Prepare text for a place where rich would read its markup."""
+    return escape_markup(visible(text))
 
 
 def render(report: Report, console: Console, *, verbose: bool = False) -> None:
@@ -63,9 +76,9 @@ def _all_results(report: Report) -> Table:
         label, style = _STYLES[result.status]
         table.add_row(
             Text(label, style=style),
-            Text(result.id),
+            Text(visible(result.id)),
             Text(result.dimension),
-            Text(result.identity or ""),
+            Text(visible(result.identity or "")),
         )
     return table
 
@@ -76,9 +89,10 @@ def _details(result: CheckResult) -> Panel:
     facts.add_column(style="dim", no_wrap=True)
     facts.add_column()
     if result.identity:
-        facts.add_row("call", Text(f"{result.tool}({_short(result.args)}) as {result.identity}"))
+        call = f"{result.tool}({_short(result.args)}) as {result.identity}"
+        facts.add_row("call", Text(visible(call)))
     if result.rest_args is not None:
-        facts.add_row("REST args", Text(_short(result.rest_args)))
+        facts.add_row("REST args", Text(visible(_short(result.rest_args))))
     if result.expected:
         facts.add_row("expected", Text(" or ".join(result.expected["outcome"])))
     for name, seen in (
@@ -87,15 +101,15 @@ def _details(result: CheckResult) -> Panel:
         ("MCP", result.mcp),
     ):
         if seen:
-            facts.add_row(name, Text(_describe(seen)))
+            facts.add_row(name, Text(visible(_describe(seen))))
     shown = result.findings[:_MAX_FINDINGS]
     parts: list[Any] = [facts, *(_finding(finding) for finding in shown)]
     if hidden := len(result.findings) - len(shown):
         parts.append(Text(f"… and {hidden} more in the JSON and HTML reports", style="dim"))
-    parts += [Text(f"note: {note}", style="dim") for note in result.notes]
+    parts += [Text(visible(f"note: {note}"), style="dim") for note in result.notes]
     # Many findings share one hint. Show each hint once.
     hints = dict.fromkeys(finding.hint for finding in result.findings if finding.hint)
-    parts += [Text(f"hint: {hint}", style="cyan") for hint in hints]
+    parts += [Text(visible(f"hint: {hint}"), style="cyan") for hint in hints]
     return Panel(
         Group(*parts),
         title=f"[{style}]{label}[/] {escape(result.id)}",
@@ -107,13 +121,15 @@ def _details(result: CheckResult) -> Panel:
 
 
 def _finding(finding: Finding) -> Text:
-    text = Text(f"✗ {finding.message}")
+    text = Text(visible(f"✗ {finding.message}"))
     # Outcomes are already part of the message.
     if finding.code not in ("outcome", "parity_outcome") and (
         finding.expected is not None or finding.actual is not None
     ):
-        text.append(f"\n    {finding.expected_label}: {_short(finding.expected)}", style="green")
-        text.append(f"\n    {finding.actual_label}: {_short(finding.actual)}", style="red")
+        expected = f"\n    {finding.expected_label}: {_short(finding.expected)}"
+        actual = f"\n    {finding.actual_label}: {_short(finding.actual)}"
+        text.append(visible(expected), style="green")
+        text.append(visible(actual), style="red")
     return text
 
 
