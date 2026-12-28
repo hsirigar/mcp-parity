@@ -23,6 +23,8 @@ so when it does.
 - The schema check understands a request body that can be null, such as `body: Order | None` in FastAPI. It
   reported every field of it as an argument that REST does not accept. No field of such a body has to be
   required by the tool, which can also accept null for a field that the body itself requires.
+- A recording that is not UTF-8 text ends `replay` with exit code 2 and says so. It looked like a crash of
+  ToolParity, with exit code 4.
 
 ## 0.1.4 (2026-12-28)
 

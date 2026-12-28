@@ -150,6 +150,10 @@ def test_invalid_recordings_are_rejected(tmp_path):
     path.write_text("{}")
     with pytest.raises(ConfigError, match="not a valid recording"):
         load_recording(path)
+    # Some editors and shells on Windows save text this way.
+    path.write_text("{}", encoding="utf-16")
+    with pytest.raises(ConfigError, match="not a valid recording: it is not UTF-8 text"):
+        load_recording(path)
 
 
 def test_a_header_value_can_be_any_word(fixed_url, regressed_url, broken_url, tmp_path):

@@ -159,6 +159,8 @@ def load_recording(path: Path) -> Recording:
         raise ConfigError(
             f"cannot read the recording {path}: {exc.strerror}. Run 'toolparity record' first."
         ) from exc
+    except UnicodeDecodeError:
+        raise ConfigError(f"{path} is not a valid recording: it is not UTF-8 text") from None
     except ValidationError as exc:
         raise ConfigError(
             f"{path} is not a valid recording ({exc.error_count()} problem(s))"
