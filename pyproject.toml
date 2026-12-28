@@ -30,6 +30,7 @@ dependencies = [
 [project.urls]
 Repository = "https://github.com/hsirigar/toolparity"
 Issues = "https://github.com/hsirigar/toolparity/issues"
+Changelog = "https://github.com/hsirigar/toolparity/blob/main/CHANGELOG.md"
 
 [project.scripts]
 toolparity = "toolparity.cli:main"

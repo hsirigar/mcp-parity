@@ -1,0 +1,65 @@
+# Changelog
+
+Notable changes to ToolParity. Before 1.0, a minor or patch release can make a check stricter. This file says
+so when it does.
+
+## Unreleased
+
+**Fixed**
+
+- Comparing models that refer to each other no longer hangs. With 10 models that each refer to four others,
+  the schema check took over 45 seconds, and with 12 it did not finish. Now 200 take about two seconds.
+- `replay` notices when an allowed value changes from `0` to `false`, or from `1` to `true`, in a list that
+  also has values of other types.
+- An entry with a path in `ignore_fields`, such as `rows.updated_at`, also applies to fields inside lists of
+  the declared output. Until now it only applied to the responses.
+
+**Changed**
+
+- Reports about schemas show only what differs, instead of everything around it.
+- A type that is used in several places is compared once, so a difference in it is reported at the first
+  place only.
+
+## 0.1.2 (2026-12-28)
+
+**Security**
+
+- When the OpenAPI document could not be read, the whole address was shown in the terminal and saved in
+  reports, including `user:password@` and `?api_key=...`. Only the address without them is shown now.
+- The credentials of `discovery_identity` are sent only to the scheme, host and port of `base_url`. An
+  `openapi_url` on another host received them too.
+- Schema rules next to a recursive reference were ignored, so a difference in them could pass.
+
+**Fixed**
+
+- A case without body fields sends `{}` only if OpenAPI marks the body as required. Since 0.1.1 it was always
+  sent, which made endpoints with an optional body answer 422.
+- A union whose discriminator is required by only one interface is no longer reported.
+- Recursive types are compared by what they contain, not by their names.
+- Formats that Google's OpenAPI generator adds, such as `format: enum`, are no longer reported.
+
+**Added**
+
+- OpenAPI documents can be YAML.
+- `examples/memos.yaml` tests [Memos](https://github.com/usememos/memos), a real application.
+
+## 0.1.1 (2026-12-28)
+
+**Security**
+
+- A YAML error near a hardcoded token no longer prints part of that token.
+
+**Fixed**
+
+- Schema checks no longer ignore `additionalProperties`, tuples, and keywords they do not know.
+- `replay` reports an output field that can now be missing.
+- A case without body fields sends an empty JSON object, so POST endpoints whose fields are all optional no
+  longer answer 422.
+
+**Stricter**
+
+- `check` reports an output field that only one interface always returns.
+
+## 0.1.0 (2026-12-28)
+
+First public release.
