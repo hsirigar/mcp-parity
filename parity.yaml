@@ -1,7 +1,7 @@
 # The contract for the demo order API. It is identical for every demo app:
 #
-#   uv run mcp-parity check --config parity.yaml --base-url http://127.0.0.1:8001   # broken
-#   uv run mcp-parity check --config parity.yaml                                    # fixed
+#   uv run toolparity check --config parity.yaml --base-url http://127.0.0.1:8001   # broken
+#   uv run toolparity check --config parity.yaml                                    # fixed
 version: 1
 name: Demo Orders
 

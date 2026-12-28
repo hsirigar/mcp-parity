@@ -6,12 +6,12 @@ from typing import Any
 
 from mcp_types import Tool
 
-from mcp_parity import __version__
-from mcp_parity.compare import MISSING, compare
-from mcp_parity.config import Case, Expectation, Mapping, Normalize, ParityConfig
-from mcp_parity.errors import ConfigError, TargetError
-from mcp_parity.mcp_client import McpClient
-from mcp_parity.models import (
+from toolparity import __version__
+from toolparity.compare import MISSING, compare
+from toolparity.config import Case, Expectation, Mapping, Normalize, ParityConfig
+from toolparity.errors import ConfigError, TargetError
+from toolparity.mcp_client import McpClient
+from toolparity.models import (
     CheckResult,
     Dimension,
     Finding,
@@ -21,10 +21,10 @@ from mcp_parity.models import (
     Report,
     Status,
 )
-from mcp_parity.normalize import canonical_value, observe_mcp, observe_rest
-from mcp_parity.redact import Redactor, safe_url
-from mcp_parity.rest_client import RestClient
-from mcp_parity.schema import compare_with_operation, find_operation
+from toolparity.normalize import canonical_value, observe_mcp, observe_rest
+from toolparity.redact import Redactor, safe_url
+from toolparity.rest_client import RestClient
+from toolparity.schema import compare_with_operation, find_operation
 
 _MASKED = (
     "MCP servers hide the details of unexpected exceptions. With FastMCP that is every exception "

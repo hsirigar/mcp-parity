@@ -19,8 +19,8 @@ from pydantic import (
     model_validator,
 )
 
-from mcp_parity.errors import ConfigError
-from mcp_parity.models import Dimension, Outcome
+from toolparity.errors import ConfigError
+from toolparity.models import Dimension, Outcome
 
 ANONYMOUS = "anonymous"
 # Two interfaces that agree prove nothing about these, so a case must state what is correct.

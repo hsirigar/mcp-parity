@@ -11,12 +11,12 @@ from pathlib import Path
 import pytest
 from click.testing import CliRunner
 
-from mcp_parity.cli import main
-from mcp_parity.models import CheckResult, Dimension, Kind, Observation, Outcome, Report, Status
-from mcp_parity.reporting import html, junit
 from tests.conftest import CONTRACT
+from toolparity.cli import main
+from toolparity.models import CheckResult, Dimension, Kind, Observation, Outcome, Report, Status
+from toolparity.reporting import html, junit
 
-COMMAND = str(Path(sys.executable).parent / "mcp-parity")
+COMMAND = str(Path(sys.executable).parent / "toolparity")
 
 
 def run(*args):
@@ -86,10 +86,10 @@ def test_a_crash_of_the_toolkit_does_not_look_like_a_failed_check(monkeypatch):
     def crash(*args, **kwargs):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr("mcp_parity.cli.load_config", crash)
+    monkeypatch.setattr("toolparity.cli.load_config", crash)
     result = CliRunner().invoke(main, ["check"])
     assert result.exit_code == 4
-    assert "bug in mcp-parity" in result.stderr
+    assert "bug in toolparity" in result.stderr
 
 
 def test_record_then_replay(fixed_url, regressed_url, tmp_path):

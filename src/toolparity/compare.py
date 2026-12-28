@@ -8,7 +8,7 @@ from collections.abc import Callable, Hashable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
-from mcp_parity.config import Normalize
+from toolparity.config import Normalize
 
 _INDEX = re.compile(r"\[\d+\]")
 # Names of fields that usually identify a row, such as `id`, `order_id`, and `orderId`.

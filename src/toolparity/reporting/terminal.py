@@ -10,8 +10,8 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from mcp_parity.models import CheckResult, Finding, Observation, Report, Status
-from mcp_parity.reporting.matrix import SHORT_LABELS, build_matrix
+from toolparity.models import CheckResult, Finding, Observation, Report, Status
+from toolparity.reporting.matrix import SHORT_LABELS, build_matrix
 
 _STYLES = {
     Status.PASSED: ("PASS", "green"),
@@ -26,7 +26,7 @@ _MAX_FINDINGS = 6
 
 def render(report: Report, console: Console, *, verbose: bool = False) -> None:
     console.print()
-    console.print(f"[bold]MCP Parity {report.command}[/bold]  {escape(report.name)}")
+    console.print(f"[bold]ToolParity {report.command}[/bold]  {escape(report.name)}")
     console.print(f"[dim]REST {escape(report.rest_url)}   MCP {escape(report.mcp_url)}[/dim]\n")
     console.print("REST/MCP compatibility (passed/total)", style="italic")
     console.print(_matrix(report))

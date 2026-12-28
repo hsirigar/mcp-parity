@@ -57,12 +57,12 @@ jobs:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv build
-      - run: uvx --from dist/*.whl mcp-parity --version
+      - run: uvx --from dist/*.whl toolparity --version
 
   docker:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
-      - run: docker build -t mcp-parity .
-      - run: docker run --rm --entrypoint scripts/demo.sh mcp-parity
+      - run: docker build -t toolparity .
+      - run: docker run --rm --entrypoint scripts/demo.sh toolparity

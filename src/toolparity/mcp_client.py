@@ -10,7 +10,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from mcp_types import CallToolResult, Tool
 
-from mcp_parity.errors import TargetError
+from toolparity.errors import TargetError
 
 T = TypeVar("T")
 

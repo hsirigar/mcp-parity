@@ -1,8 +1,8 @@
 import pytest
 
-from mcp_parity.config import Identity, load_config
-from mcp_parity.redact import REDACTED, Redactor, safe_url
 from tests.conftest import CONTRACT
+from toolparity.config import Identity, load_config
+from toolparity.redact import REDACTED, Redactor, safe_url
 
 
 def redactor():

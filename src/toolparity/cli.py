@@ -17,13 +17,13 @@ import click
 from rich.console import Console
 from rich.markup import escape
 
-from mcp_parity import __version__
-from mcp_parity.config import load_config
-from mcp_parity.errors import ConfigError, ParityError, TargetError
-from mcp_parity.models import CheckResult
-from mcp_parity.reporting import html, junit, terminal
-from mcp_parity.runner import Session, run_checks
-from mcp_parity.timemachine import load_recording, record, replay, save_recording
+from toolparity import __version__
+from toolparity.config import load_config
+from toolparity.errors import ConfigError, ParityError, TargetError
+from toolparity.models import CheckResult
+from toolparity.reporting import html, junit, terminal
+from toolparity.runner import Session, run_checks
+from toolparity.timemachine import load_recording, record, replay, save_recording
 
 _FILE = click.Path(dir_okay=False, path_type=Path)
 
@@ -73,12 +73,12 @@ class _Group(click.Group):
         except Exception:
             # Python would exit with 1, which means that a check failed.
             traceback.print_exc()
-            Console(stderr=True).print("[bold red]error:[/] this is a bug in mcp-parity")
+            Console(stderr=True).print("[bold red]error:[/] this is a bug in toolparity")
             ctx.exit(4)
 
 
 @click.group(cls=_Group)
-@click.version_option(__version__, prog_name="mcp-parity")
+@click.version_option(__version__, prog_name="toolparity")
 def main() -> None:
     """Contract tests that keep a REST API and its MCP tools consistent."""
     # Client libraries log failed requests, which are expected here and reported as results.

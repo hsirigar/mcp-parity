@@ -8,10 +8,10 @@ from typing import Any
 
 from mcp_types import CallToolResult
 
-from mcp_parity.config import ErrorPattern, McpTool, RestEndpoint
-from mcp_parity.mcp_client import McpReply
-from mcp_parity.models import Observation, Outcome
-from mcp_parity.rest_client import RestReply
+from toolparity.config import ErrorPattern, McpTool, RestEndpoint
+from toolparity.mcp_client import McpReply
+from toolparity.models import Observation, Outcome
+from toolparity.rest_client import RestReply
 
 # What the official SDKs put in front of a tool's own message: "Error executing tool x: " in
 # Python and "MCP error -32602: " in TypeScript.

@@ -60,7 +60,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>MCP Parity: {{ report.name }}</title>
+<title>ToolParity: {{ report.name }}</title>
 <style>
   :root {
     color-scheme: light dark;
@@ -111,7 +111,7 @@
 <body>
 <main>
   <h1>{{ report.name }}</h1>
-  <p class="muted">MCP Parity {{ report.command }} · {{ report.generated_at.strftime("%Y-%m-%d %H:%M UTC") }} · {{ "%.2f" | format(report.duration_ms / 1000) }} s · version {{ report.toolkit_version }}<br>
+  <p class="muted">ToolParity {{ report.command }} · {{ report.generated_at.strftime("%Y-%m-%d %H:%M UTC") }} · {{ "%.2f" | format(report.duration_ms / 1000) }} s · version {{ report.toolkit_version }}<br>
     REST <code>{{ report.rest_url }}</code> · MCP <code>{{ report.mcp_url }}</code></p>
 
   <div class="tiles">
@@ -152,7 +152,7 @@
 
   <h2>Regressions since the recording</h2>
   {% if not replayed %}
-  <p class="muted">No recording was replayed in this run. Use <code>mcp-parity check --replay</code> to include one.</p>
+  <p class="muted">No recording was replayed in this run. Use <code>toolparity check --replay</code> to include one.</p>
   {% else %}
   <p class="muted">{{ replayed | length }} recorded checks replayed, {{ replay_problems | length }} changed.</p>
   {% for result in replay_problems %}{{ details(result) }}{% endfor %}

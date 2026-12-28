@@ -3,11 +3,11 @@ import json
 import pytest
 from mcp_types import CallToolResult, TextContent
 
-from mcp_parity.config import ErrorPattern, McpTool, RestEndpoint
-from mcp_parity.mcp_client import McpReply
-from mcp_parity.models import Outcome
-from mcp_parity.normalize import observe_mcp, observe_rest
-from mcp_parity.rest_client import RestReply, build_request
+from toolparity.config import ErrorPattern, McpTool, RestEndpoint
+from toolparity.mcp_client import McpReply
+from toolparity.models import Outcome
+from toolparity.normalize import observe_mcp, observe_rest
+from toolparity.rest_client import RestReply, build_request
 
 ENDPOINT = RestEndpoint(path="/x")
 TOOL = McpTool(tool="x")

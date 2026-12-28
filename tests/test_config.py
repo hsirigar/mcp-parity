@@ -1,9 +1,9 @@
 import pytest
 import yaml
 
-from mcp_parity.config import load_config
-from mcp_parity.errors import ConfigError
 from tests.conftest import CONTRACT
+from toolparity.config import load_config
+from toolparity.errors import ConfigError
 
 
 def write(tmp_path, *, case=None, **top):

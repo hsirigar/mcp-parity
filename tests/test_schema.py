@@ -3,8 +3,8 @@ from typing import Any
 import pytest
 from mcp_types import Tool
 
-from mcp_parity.config import Mapping, Normalize
-from mcp_parity.schema import (
+from toolparity.config import Mapping, Normalize
+from toolparity.schema import (
     canonical,
     compare_tool_versions,
     compare_with_operation,

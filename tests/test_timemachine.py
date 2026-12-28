@@ -4,12 +4,12 @@ import json
 import httpx2
 import pytest
 
-from mcp_parity.config import load_config
-from mcp_parity.errors import ConfigError
-from mcp_parity.models import Status
-from mcp_parity.runner import Session
-from mcp_parity.timemachine import load_recording, record, replay, save_recording
 from tests.conftest import CONTRACT
+from toolparity.config import load_config
+from toolparity.errors import ConfigError
+from toolparity.models import Status
+from toolparity.runner import Session
+from toolparity.timemachine import load_recording, record, replay, save_recording
 
 
 def session(url, path=CONTRACT):
@@ -143,7 +143,7 @@ def test_an_edited_recording_cannot_call_other_tools(extra_url, safety, tmp_path
 
 
 def test_invalid_recordings_are_rejected(tmp_path):
-    with pytest.raises(ConfigError, match="mcp-parity record"):
+    with pytest.raises(ConfigError, match="toolparity record"):
         load_recording(tmp_path / "missing.json")
     path = tmp_path / "bad.json"
     path.write_text("{}")

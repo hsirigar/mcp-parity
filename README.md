@@ -1,4 +1,4 @@
-# MCP Parity
+# ToolParity
 
 **Contract tests that keep an application's REST API and its MCP tools consistent.**
 
@@ -7,7 +7,7 @@ FastAPI 0.169.0 added native MCP support with `app.mcp()`. The
 about the catch: FastAPI dependencies, including the ones that authenticate your users, **do not apply
 to MCP tools**. An endpoint that answers `401` can have a tool next to it that answers with the data.
 
-MCP Parity sends equivalent requests through both interfaces, over real HTTP and the real MCP protocol,
+ToolParity sends equivalent requests through both interfaces, over real HTTP and the real MCP protocol,
 and fails your build when they differ, or when they agree on something your contract says is wrong.
 
 ```text
@@ -56,8 +56,8 @@ the same authorization bug still fail.
 You need [uv](https://docs.astral.sh/uv/).
 
 ```bash
-git clone https://github.com/hsirigar/mcp-parity.git
-cd mcp-parity
+git clone https://github.com/hsirigar/toolparity.git
+cd toolparity
 uv sync
 uv run scripts/demo.sh
 ```
@@ -76,8 +76,8 @@ uv run python -m demo fixed    # http://127.0.0.1:8002
 and run the contract in a third:
 
 ```bash
-uv run mcp-parity check --config parity.yaml --base-url http://127.0.0.1:8001   # exit code 1
-uv run mcp-parity check --config parity.yaml --base-url http://127.0.0.1:8002   # exit code 0
+uv run toolparity check --config parity.yaml --base-url http://127.0.0.1:8001   # exit code 1
+uv run toolparity check --config parity.yaml --base-url http://127.0.0.1:8002   # exit code 0
 ```
 
 ## Test your own application
@@ -91,9 +91,8 @@ need a few `error_patterns`.
 uv tool install .        # or: pip install .
 ```
 
-> [!WARNING]
-> Do not run `pip install mcp-parity`. That name on PyPI belongs to an unrelated project. This package
-> is called `mcp-parity-testkit` and has not been published.
+> [!NOTE]
+> ToolParity is not on PyPI yet.
 
 Describe the endpoints and tools that should be equivalent:
 
@@ -160,9 +159,9 @@ Both answers become an *outcome* (`success`, `unauthenticated`, `forbidden`, `no
 ### Commands
 
 ```bash
-mcp-parity check  --config parity.yaml [--replay]
-mcp-parity record --config parity.yaml [--output recording.json]
-mcp-parity replay --config parity.yaml [--recording recording.json]
+toolparity check  --config parity.yaml [--replay]
+toolparity record --config parity.yaml [--output recording.json]
+toolparity replay --config parity.yaml [--recording recording.json]
 ```
 
 | Option | Effect |
@@ -180,9 +179,9 @@ mcp-parity replay --config parity.yaml [--recording recording.json]
 | 1 | At least one check failed |
 | 2 | The configuration, recording, or usage is invalid |
 | 3 | The application could not be reached, and nothing else failed |
-| 4 | MCP Parity itself crashed. Please report it |
+| 4 | ToolParity itself crashed. Please report it |
 
-In CI, start your application and run `mcp-parity check --junit parity.xml --html report.html`.
+In CI, start your application and run `toolparity check --junit parity.xml --html report.html`.
 
 ## MCP Time Machine
 
@@ -190,8 +189,8 @@ In CI, start your application and run `mcp-parity check --junit parity.xml --htm
 contract as a JSON file you can commit, and `replay` repeats those calls against a newer version:
 
 ```bash
-mcp-parity record --config parity.yaml
-mcp-parity replay --config parity.yaml --base-url https://staging.example.com
+toolparity record --config parity.yaml
+toolparity replay --config parity.yaml --base-url https://staging.example.com
 ```
 
 It reports changed values, changed outcomes, removed tools, and breaking schema changes. Compatible
@@ -281,8 +280,8 @@ uv run ruff check . && uv run ruff format --check . && uv run mypy
 the demo:
 
 ```bash
-docker build -t mcp-parity .
-docker run --rm --entrypoint scripts/demo.sh mcp-parity
+docker build -t toolparity .
+docker run --rm --entrypoint scripts/demo.sh toolparity
 ```
 
 ### Contributing

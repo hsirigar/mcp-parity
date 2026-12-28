@@ -7,9 +7,9 @@ from typing import Any
 
 from mcp_types import Tool
 
-from mcp_parity.compare import is_ignored
-from mcp_parity.config import Mapping, Normalize, RestEndpoint
-from mcp_parity.models import Finding
+from toolparity.compare import is_ignored
+from toolparity.config import Mapping, Normalize, RestEndpoint
+from toolparity.models import Finding
 
 Schema = dict[str, Any]
 # Keywords that affect which values are valid. Titles, descriptions, and examples do not.

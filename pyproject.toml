@@ -1,7 +1,5 @@
 [project]
-# "mcp-parity" on PyPI belongs to an unrelated project, so the distribution name differs
-# from the import package (mcp_parity) and the command (mcp-parity).
-name = "mcp-parity-testkit"
+name = "toolparity"
 version = "0.1.0"
 description = "Contract tests that keep an application's REST API and MCP tools consistent."
 readme = "README.md"
@@ -29,11 +27,11 @@ dependencies = [
 ]
 
 [project.urls]
-Repository = "https://github.com/hsirigar/mcp-parity"
-Issues = "https://github.com/hsirigar/mcp-parity/issues"
+Repository = "https://github.com/hsirigar/toolparity"
+Issues = "https://github.com/hsirigar/toolparity/issues"
 
 [project.scripts]
-mcp-parity = "mcp_parity.cli:main"
+toolparity = "toolparity.cli:main"
 
 [dependency-groups]
 demo = [
@@ -53,7 +51,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/mcp_parity"]
+packages = ["src/toolparity"]
 
 [tool.hatch.build.targets.sdist]
 include = ["/src", "/README.md", "/LICENSE", "/parity.yaml"]

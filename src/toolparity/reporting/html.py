@@ -5,8 +5,8 @@ from typing import Any
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
-from mcp_parity.models import Dimension, Kind, Report, Status
-from mcp_parity.reporting.matrix import build_matrix
+from toolparity.models import Dimension, Kind, Report, Status
+from toolparity.reporting.matrix import build_matrix
 
 LABELS = {
     Dimension.RESPONSE: "Response",
@@ -33,7 +33,7 @@ def _compact(value: Any) -> str:
 def render(report: Report) -> str:
     # Responses come from the application under test, so everything is escaped.
     environment = Environment(
-        loader=PackageLoader("mcp_parity", "reporting"),
+        loader=PackageLoader("toolparity", "reporting"),
         autoescape=True,
         undefined=StrictUndefined,
         trim_blocks=True,

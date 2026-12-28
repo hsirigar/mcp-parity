@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# A reproducible tour of MCP Parity. Set PAUSE=8 to leave time for narration when presenting.
+# A reproducible tour of ToolParity. Set PAUSE=8 to leave time for narration when presenting.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -48,14 +48,14 @@ for url in "$BROKEN" "$FIXED" "$REGRESSED"; do wait_for "$url"; done
 kill -0 "${pids[@]}" || { echo "ports 8001-8003 must be free" >&2; exit 1; }
 
 step "1. The broken app: REST is protected, the MCP tools are not"
-expect 1 mcp-parity check --base-url "$BROKEN" --html "$OUT/broken.html" --json "$OUT/broken.json"
+expect 1 toolparity check --base-url "$BROKEN" --html "$OUT/broken.html" --json "$OUT/broken.json"
 
 step "2. The fixed app passes the same contract"
-expect 0 mcp-parity check --base-url "$FIXED" --html "$OUT/fixed.html"
+expect 0 toolparity check --base-url "$FIXED" --html "$OUT/fixed.html"
 
 step "3. Record the fixed app, then replay against a later release"
-expect 0 mcp-parity record --base-url "$FIXED" --output "$OUT/recording.json"
-expect 1 mcp-parity replay --base-url "$REGRESSED" --recording "$OUT/recording.json" \
+expect 0 toolparity record --base-url "$FIXED" --output "$OUT/recording.json"
+expect 1 toolparity replay --base-url "$REGRESSED" --recording "$OUT/recording.json" \
   --html "$OUT/regressed.html"
 
 step "Done. Open $OUT/broken.html and $OUT/regressed.html"

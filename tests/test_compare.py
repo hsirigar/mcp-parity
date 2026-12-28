@@ -4,8 +4,8 @@ from random import Random
 
 import pytest
 
-from mcp_parity.compare import compare
-from mcp_parity.config import Normalize
+from toolparity.compare import compare
+from toolparity.config import Normalize
 
 
 def paths(expected, actual, *, subset=False, **options):

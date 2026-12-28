@@ -3,7 +3,7 @@
 import re
 import xml.etree.ElementTree as ET
 
-from mcp_parity.models import CheckResult, Report, Status
+from toolparity.models import CheckResult, Report, Status
 
 # Characters that XML cannot contain, even escaped.
 _INVALID = re.compile("[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]")

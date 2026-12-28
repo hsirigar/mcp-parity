@@ -10,11 +10,11 @@ from typing import Any, Literal
 from mcp_types import Tool
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from mcp_parity import __version__
-from mcp_parity.compare import MISSING, compare
-from mcp_parity.config import Mapping
-from mcp_parity.errors import ConfigError, TargetError
-from mcp_parity.models import (
+from toolparity import __version__
+from toolparity.compare import MISSING, compare
+from toolparity.config import Mapping
+from toolparity.errors import ConfigError, TargetError
+from toolparity.models import (
     CheckResult,
     Dimension,
     Finding,
@@ -23,8 +23,8 @@ from mcp_parity.models import (
     Outcome,
     Status,
 )
-from mcp_parity.runner import Session, elapsed_ms
-from mcp_parity.schema import compare_tool_versions
+from toolparity.runner import Session, elapsed_ms
+from toolparity.schema import compare_tool_versions
 
 _URL = re.compile(r"https?://\S+")
 
@@ -158,7 +158,7 @@ def load_recording(path: Path) -> Recording:
         return recording
     except OSError as exc:
         raise ConfigError(
-            f"cannot read the recording {path}: {exc.strerror}. Run 'mcp-parity record' first."
+            f"cannot read the recording {path}: {exc.strerror}. Run 'toolparity record' first."
         ) from exc
     except ValidationError as exc:
         raise ConfigError(

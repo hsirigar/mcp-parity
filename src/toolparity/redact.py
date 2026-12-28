@@ -4,7 +4,7 @@ import re
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from mcp_parity.config import ParityConfig
+from toolparity.config import ParityConfig
 
 REDACTED = "[REDACTED]"
 _SENSITIVE_KEY = re.compile(

@@ -4,10 +4,10 @@ import asyncio
 
 import pytest
 
-from mcp_parity.config import load_config
-from mcp_parity.models import Outcome, Status
-from mcp_parity.runner import Session, run_checks
 from tests.conftest import CONTRACT
+from toolparity.config import load_config
+from toolparity.models import Outcome, Status
+from toolparity.runner import Session, run_checks
 
 # Every defect in demo/broken.py and the checks that must reveal it, and nothing else.
 BROKEN = {

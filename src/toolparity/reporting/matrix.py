@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from mcp_parity.models import CheckResult, Dimension, Report, Status
+from toolparity.models import CheckResult, Dimension, Report, Status
 
 # Short enough for nine columns to fit an 80-column terminal.
 SHORT_LABELS = {

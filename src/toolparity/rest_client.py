@@ -6,8 +6,8 @@ from urllib.parse import quote
 
 import httpx2
 
-from mcp_parity.config import RestEndpoint
-from mcp_parity.errors import TargetError
+from toolparity.config import RestEndpoint
+from toolparity.errors import TargetError
 
 
 @dataclass(frozen=True)

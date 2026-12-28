@@ -1,7 +1,7 @@
 # Security policy
 
 Please report vulnerabilities privately with **Report a vulnerability** on the
-[Security tab](https://github.com/hsirigar/mcp-parity/security) of this repository, not in a public issue.
+[Security tab](https://github.com/hsirigar/toolparity/security) of this repository, not in a public issue.
 
 These count as vulnerabilities:
 
