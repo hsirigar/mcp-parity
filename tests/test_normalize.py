@@ -1,4 +1,5 @@
 import json
+from datetime import UTC, datetime
 
 import pytest
 from mcp_types import CallToolResult, TextContent
@@ -184,6 +185,35 @@ def test_unusual_bodies():
     assert observe_rest(RestReply(401, ""), ENDPOINT).message is None
     first_day = '"0001-01-01T00:00:00+05:00"'
     assert observe_rest(RestReply(200, first_day), ENDPOINT).data == json.loads(first_day)
+
+
+@pytest.mark.parametrize(
+    ("one", "other", "equal"),
+    [
+        ("2026-01-01T00:00:00.123456789Z", "2026-01-01T00:00:00.123456001Z", False),
+        ("2026-01-01T00:00:00.1234567Z", "2026-01-01T00:00:00.123456Z", False),
+        ("2026-01-01T00:00:00.000000001Z", "2026-01-01T00:00:00Z", False),
+        ("2026-01-01T00:00:00.123456789Z", "2026-01-01T05:30:00.123456789000+05:30", True),
+        ("2026-01-01T00:00:00.100000000Z", "2026-01-01T01:00:00.1+01:00", True),
+        ("2026-01-01T00:00:00.000Z", "2026-01-01T00:00+00:00", True),
+    ],
+)
+def test_timestamps_are_compared_with_every_digit(one, other, equal):
+    assert (canonical_value(one) == canonical_value(other)) is equal
+
+
+@pytest.mark.parametrize(
+    "text", ["2026-01-01T00:00:00Z\n", "2026-01-01T00:00.5Z", "2026-13-01T00:00Z"]
+)
+def test_other_text_is_not_a_timestamp(text):
+    assert canonical_value(text) == text
+
+
+def test_timestamps_are_written_as_in_older_recordings():
+    for text in ("0099-01-01T00:00:00", "2026-01-01T10:00:00.1", "2026-01-01T10:00:00.123456"):
+        assert canonical_value(text + "+01:00") == (
+            datetime.fromisoformat(text + "+01:00").astimezone(UTC).isoformat()
+        )
 
 
 def test_text_only_results_are_parsed_as_json():

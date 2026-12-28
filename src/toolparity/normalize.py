@@ -42,7 +42,9 @@ DEFAULT_ERROR_PATTERNS = [
         (r"^Error executing tool \S+$", Outcome.SERVER_ERROR),
     ]
 ]
-_DATETIME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$")
+_DATETIME = re.compile(
+    r"(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?)(?:(?<=:\d\d:\d\d)\.(\d+))?(Z|[+-]\d\d:\d\d)", re.ASCII
+)
 _UNKNOWN_TOOL = re.compile(r"\bUnknown tool\b|\bTool \S+ (not found|disabled)", re.IGNORECASE)
 # Parts of a content block that describe it, or that are binary.
 _BLOCK_METADATA = {"type", "mimeType", "data", "blob"}
@@ -89,11 +91,16 @@ def canonical_value(
         return {names[key]: canonical_value(item, rename, kept) for key, item in value.items()}
     if isinstance(value, list):
         return [canonical_value(item, rename, kept) for item in value]
-    if isinstance(value, str) and _DATETIME.match(value):
+    if isinstance(value, str) and (match := _DATETIME.fullmatch(value)):
+        seconds, fraction, zone = match.groups()
         try:
-            return datetime.fromisoformat(value).astimezone(UTC).isoformat()
+            stamp = datetime.fromisoformat(seconds + zone).astimezone(UTC)
         except (ValueError, OverflowError):
             return value
+        # Python would cut the fraction after microseconds, but Go and Java send nanoseconds.
+        # Six digits or none is how Python writes it, and so how older recordings contain it.
+        digits = (fraction or "").rstrip("0")
+        return stamp.isoformat().replace("+00:00", f".{digits:0<6}+00:00" if digits else "+00:00")
     return value
 
 

@@ -26,6 +26,8 @@ so when it does.
 - `rename_mcp_fields` no longer overwrites a value. If a tool returns both `order_id` and `id`, renaming
   `order_id` to `id` kept only the last of them, which could hide a wrong value. Such fields now keep their own
   names, so both are compared, and the report says why. The declared schema is treated the same way.
+- Timestamps that differ by less than a microsecond are different. Everything after the sixth digit was
+  ignored. If a recording contains timestamps with more digits, record it again.
 - With a `float_tolerance`, a large id written as an integer by one interface and as a decimal number by the
   other could be equal to its neighbour. Integers are now compared exactly in that case too.
 
