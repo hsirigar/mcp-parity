@@ -1,13 +1,15 @@
 """Command line interface.
 
 Exit codes: 0 all checks passed, 1 at least one check failed, 2 the configuration or usage is
-invalid, 3 the application under test could not be reached.
+invalid, 3 the application under test could not be reached, 4 the toolkit itself crashed.
 """
 
 import asyncio
 import logging
 import time
+import traceback
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +21,7 @@ from mcp_parity import __version__
 from mcp_parity.config import load_config
 from mcp_parity.errors import ConfigError, ParityError, TargetError
 from mcp_parity.models import CheckResult
-from mcp_parity.reporting import html, terminal
+from mcp_parity.reporting import html, junit, terminal
 from mcp_parity.runner import Session, run_checks
 from mcp_parity.timemachine import load_recording, record, replay, save_recording
 
@@ -41,8 +43,17 @@ def _target_options(command: Callable[..., Any]) -> Callable[..., Any]:
 def _report_options(command: Callable[..., Any]) -> Callable[..., Any]:
     for option in (
         click.option("--verbose", "-v", is_flag=True, help="List every check, not just failures."),
+        click.option("--junit", "junit_path", type=_FILE, help="Write a JUnit XML report."),
         click.option("--html", "html_path", type=_FILE, help="Write a standalone HTML report."),
         click.option("--json", "json_path", type=_FILE, help="Write a JSON report."),
+        click.option(
+            "--only",
+            "-k",
+            multiple=True,
+            metavar="TEXT",
+            help="Run only checks whose id, such as 'get_order::unknown order', contains TEXT. "
+            "Can be repeated.",
+        ),
     ):
         command = option(command)
     return command
@@ -57,6 +68,13 @@ class _Group(click.Group):
         except ParityError as exc:
             Console(stderr=True).print(f"[bold red]error:[/] {escape(str(exc))}")
             ctx.exit(3 if isinstance(exc, TargetError) else 2)
+        except (click.ClickException, click.exceptions.Exit, click.Abort):
+            raise
+        except Exception:
+            # Python would exit with 1, which means that a check failed.
+            traceback.print_exc()
+            Console(stderr=True).print("[bold red]error:[/] this is a bug in mcp-parity")
+            ctx.exit(4)
 
 
 @click.group(cls=_Group)
@@ -78,18 +96,21 @@ def check(
     mcp_url: str | None,
     json_path: Path | None,
     html_path: Path | None,
+    junit_path: Path | None,
+    only: tuple[str, ...],
     verbose: bool,
     with_replay: bool,
 ) -> None:
     """Run the contract against both interfaces."""
-    session = Session(load_config(config_path, base_url=base_url, mcp_url=mcp_url))
+    config = load_config(config_path, base_url=base_url, mcp_url=mcp_url)
+    session = Session(config, only)
     recording = load_recording(session.config.recording) if with_replay else None
 
     async def run() -> list[CheckResult]:
         results = await run_checks(session)
         return results + (await replay(session, recording) if recording else [])
 
-    _finish(session, "check", run, json_path, html_path, verbose)
+    _finish(session, "check", run, json_path, html_path, junit_path, verbose)
 
 
 @main.command(name="record")
@@ -120,13 +141,17 @@ def replay_command(
     mcp_url: str | None,
     json_path: Path | None,
     html_path: Path | None,
+    junit_path: Path | None,
+    only: tuple[str, ...],
     verbose: bool,
     recording: Path | None,
 ) -> None:
     """Replay recorded MCP calls and report what changed."""
-    session = Session(load_config(config_path, base_url=base_url, mcp_url=mcp_url))
+    config = load_config(config_path, base_url=base_url, mcp_url=mcp_url)
+    session = Session(config, only)
     loaded = load_recording(recording or session.config.recording)
-    _finish(session, "replay", lambda: replay(session, loaded), json_path, html_path, verbose)
+    run = partial(replay, session, loaded)
+    _finish(session, "replay", run, json_path, html_path, junit_path, verbose)
 
 
 def _finish(
@@ -135,6 +160,7 @@ def _finish(
     run: Callable[[], Any],
     json_path: Path | None,
     html_path: Path | None,
+    junit_path: Path | None,
     verbose: bool,
 ) -> None:
     started = time.perf_counter()
@@ -145,6 +171,8 @@ def _finish(
         _write(json_path, report.model_dump_json(indent=2) + "\n", console)
     if html_path:
         _write(html_path, html.render(report), console)
+    if junit_path:
+        _write(junit_path, junit.render(report), console)
     raise SystemExit(report.exit_code)
 
 

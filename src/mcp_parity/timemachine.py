@@ -84,16 +84,22 @@ async def record(session: Session) -> tuple[Recording, list[str]]:
         )
         for case in mapping.cases:
             label = f"{mapping.name}::{case.name}"
-            if session.redactor.scrub(case.args) != case.args:
+            args = case.for_mcp
+            if session.redactor.scrub(args) != args:
                 skipped.append(f"{label}: its arguments contain credentials")
                 continue
-            seen = await session.observe_mcp(mapping, case.identity, case.args)
+            seen = await session.observe_mcp(mapping, case.identity, args)
             if seen.outcome is Outcome.TRANSPORT_ERROR:
-                raise TargetError(f"{label}: {seen.message}")
+                raise TargetError(session.redactor.scrub(f"{label}: {seen.message}"))
             if seen.outcome is Outcome.SERVER_ERROR:
                 skipped.append(f"{label}: a server error is not a useful baseline")
                 continue
-            calls.append(_to_call(session, mapping, case.name, case.identity, case.args, seen))
+            if seen.outcome not in case.expect.outcome:
+                # Otherwise an expired token would become the recorded truth.
+                allowed = " or ".join(f"'{outcome}'" for outcome in case.expect.outcome)
+                skipped.append(f"{label}: answered '{seen.outcome}' instead of {allowed}")
+                continue
+            calls.append(_to_call(session, mapping, case.name, case.identity, args, seen))
     if not calls:
         raise ConfigError("nothing was recorded:\n  " + "\n  ".join(skipped or ["no cases"]))
     recording = Recording(
@@ -185,9 +191,10 @@ async def replay(session: Session, recording: Recording) -> list[CheckResult]:
             new = tools.get(mapping.mcp.tool)
             if new is None or _declared_unsafe(new):
                 unusable.add(mapping.mcp.tool)
-            results.append(_replay_schema(mapping, old, new))
+            if session.wants(f"replay::{mapping.name}::tool schema"):
+                results.append(_replay_schema(mapping, old, new))
     for call in recording.calls:
-        if call.tool not in unusable:
+        if call.tool not in unusable and session.wants(f"replay::{call.mapping}::{call.name}"):
             results.append(await _replay_call(session, mappings[call.mapping], call))
     return results
 

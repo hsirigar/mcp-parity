@@ -20,6 +20,7 @@
   <p class="muted">
     <code>{{ result.tool }}({% if result.args %}{{ result.args | compact }}{% endif %})</code>
     {% if result.endpoint %} and <code>{{ result.endpoint }}</code>{% endif %}
+    {% if result.rest_args is not none %} with <code>{{ result.rest_args | compact }}</code>{% endif %}
     {% if result.identity %} as <code>{{ result.identity }}</code>{% endif %}
   </p>
   {% if result.findings %}

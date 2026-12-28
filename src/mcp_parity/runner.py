@@ -21,39 +21,55 @@ from mcp_parity.models import (
     Report,
     Status,
 )
-from mcp_parity.normalize import observe_mcp, observe_rest
+from mcp_parity.normalize import canonical_value, observe_mcp, observe_rest
 from mcp_parity.redact import Redactor, safe_url
 from mcp_parity.rest_client import RestClient
 from mcp_parity.schema import compare_with_operation, find_operation
 
 _MASKED = (
-    "FastMCP masks every exception except ToolError, including FastAPI's HTTPException. "
-    "Raise ToolError with a message such as 'not_found: ...'."
+    "MCP servers hide the details of unexpected exceptions. With FastMCP that is every exception "
+    "except ToolError, including FastAPI's HTTPException. Raise ToolError with a message such as "
+    "'not_found: ...'."
 )
 _UNCLASSIFIED = "Add an entry to 'error_patterns' so this message maps to an outcome."
 _OPEN_MCP = (
-    "FastAPI dependencies do not protect MCP tools. Pass a FastMCP provider to app.mcp(auth=...), "
-    "and enforce roles and tenants in code that both interfaces share."
+    "Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP "
+    "requests too, and enforce roles and tenants in code that both interfaces share. FastAPI "
+    "dependencies do not apply to tools: pass a FastMCP provider to app.mcp(auth=...)."
+)
+_ASSUMED = (
+    "A case without 'expect.outcome' must succeed. Check its credentials and arguments, or "
+    "declare the outcome if this one is correct."
 )
 _SECURITY = {Dimension.AUTHENTICATION, Dimension.AUTHORIZATION, Dimension.TENANT_ISOLATION}
+_SCHEMA_CHECK = "tool schema matches OpenAPI"
 
 
 class Session:
     """A configuration together with the clients that act on it."""
 
-    def __init__(self, config: ParityConfig) -> None:
+    def __init__(self, config: ParityConfig, only: tuple[str, ...] = ()) -> None:
         self.config = config
+        self._only = [text.casefold() for text in only]
         self.rest = RestClient(config.target.base_url, config.timeout_seconds)
         self.mcp = McpClient(config.target.resolved_mcp_url, config.timeout_seconds)
         self.redactor = Redactor(config)
 
+    def wants(self, check_id: str) -> bool:
+        """Whether a check was selected with --only. Without it every check is."""
+        return not self._only or any(text in check_id.casefold() for text in self._only)
+
     async def list_tools(self) -> dict[str, Tool]:
         identity = self.config.identity(self.config.discovery_identity)
-        return await self.mcp.list_tools(identity.for_mcp())
+        try:
+            return await self.mcp.list_tools(identity.for_mcp())
+        except TargetError as exc:
+            # This message can reach the terminal without passing through a report.
+            raise TargetError(self.redactor.scrub(str(exc))) from None
 
     async def observe_rest(self, mapping: Mapping, case: Case) -> Observation:
         headers = self.config.identity(case.identity).for_rest()
-        reply = await self.rest.call(mapping.rest, case.args, headers)
+        reply = await self.rest.call(mapping.rest, case.for_rest, headers)
         return observe_rest(reply, mapping.rest)
 
     async def observe_mcp(
@@ -66,6 +82,8 @@ class Session:
 
     def report(self, command: str, started: float, results: list[CheckResult]) -> Report:
         """Build the report. Everything in it has been redacted."""
+        if not results and self._only:
+            raise ConfigError("no check matches --only")
         if not results:
             raise ConfigError("there is nothing to run: no mapping has cases or schema checks")
         return Report(
@@ -91,14 +109,15 @@ async def run_checks(session: Session) -> list[CheckResult]:
     results = await check_schemas(session)
     for mapping in session.config.mappings:
         for case in mapping.cases:
-            results.append(await run_case(session, mapping, case))
+            if session.wants(f"{mapping.name}::{case.name}"):
+                results.append(await run_case(session, mapping, case))
     return results
 
 
 async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResult:
     started = time.perf_counter()
     rest = await session.observe_rest(mapping, case)
-    mcp = await session.observe_mcp(mapping, case.identity, case.args)
+    mcp = await session.observe_mcp(mapping, case.identity, case.for_mcp)
     options = session.config.normalize_for(mapping)
     findings = judge(case, rest, mcp, options)
     unreachable = Outcome.TRANSPORT_ERROR in (rest.outcome, mcp.outcome)
@@ -112,8 +131,9 @@ async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResul
         tool=mapping.mcp.tool,
         endpoint=str(mapping.rest),
         identity=case.identity,
-        args=case.args,
-        expected=case.expect.model_dump(mode="json") if case.expect else None,
+        args=case.for_mcp,
+        rest_args=case.for_rest if case.for_rest != case.for_mcp else None,
+        expected=case.expect.model_dump(mode="json"),
         rest=rest,
         mcp=mcp,
         findings=findings,
@@ -161,7 +181,7 @@ def judge(case: Case, rest: Observation, mcp: Observation, options: Normalize) -
             for difference in compare(rest.data, mcp.data, options)
             if difference.path not in already_reported
         ]
-    if case.expect and rest.outcome is mcp.outcome and rest.outcome not in case.expect.outcome:
+    if rest.outcome is mcp.outcome and rest.outcome not in case.expect.outcome:
         findings.append(
             Finding(
                 code="agreed_but_wrong",
@@ -174,13 +194,6 @@ def judge(case: Case, rest: Observation, mcp: Observation, options: Normalize) -
 
 def _judge_interface(name: str, seen: Observation, case: Case, options: Normalize) -> list[Finding]:
     expect = case.expect
-    if expect is None:
-        # Without an expectation the interfaces only have to agree, but not on a crash.
-        if seen.outcome in (Outcome.SERVER_ERROR, Outcome.UNCLASSIFIED_ERROR):
-            message = f"{name} answered '{seen.outcome}': {seen.message}"
-            return [Finding(code="outcome", message=message, hint=_hint(name, seen, case))]
-        return []
-
     findings: list[Finding] = []
     if seen.outcome not in expect.outcome:
         allowed = " or ".join(f"'{outcome}'" for outcome in expect.outcome)
@@ -221,18 +234,19 @@ def _judge_body(
             expected=_plain(difference.expected),
             actual=_plain(difference.actual),
         )
-        for difference in compare(expect.body, seen.data, options, subset=True)
+        for difference in compare(canonical_value(expect.body), seen.data, options, subset=True)
     ]
 
 
 def _hint(name: str, seen: Observation, case: Case) -> str | None:
-    if name != "MCP":
-        return None
-    if seen.outcome is Outcome.SUCCESS and case.dimension in _SECURITY:
-        return _OPEN_MCP
-    if seen.outcome is Outcome.SERVER_ERROR:
-        return _MASKED
-    return _UNCLASSIFIED if seen.outcome is Outcome.UNCLASSIFIED_ERROR else None
+    if name == "MCP":
+        if seen.outcome is Outcome.SUCCESS and case.dimension in _SECURITY:
+            return _OPEN_MCP
+        if seen.outcome is Outcome.SERVER_ERROR:
+            return _MASKED
+        if seen.outcome is Outcome.UNCLASSIFIED_ERROR:
+            return _UNCLASSIFIED
+    return None if "outcome" in case.expect.model_fields_set else _ASSUMED
 
 
 def _plain(value: Any) -> Any:
@@ -241,7 +255,11 @@ def _plain(value: Any) -> Any:
 
 async def check_schemas(session: Session) -> list[CheckResult]:
     """Compare each tool's declared schema with the OpenAPI operation it is mapped to."""
-    mappings = [mapping for mapping in session.config.mappings if mapping.check_schema]
+    mappings = [
+        mapping
+        for mapping in session.config.mappings
+        if mapping.check_schema and session.wants(f"{mapping.name}::{_SCHEMA_CHECK}")
+    ]
     if not mappings:
         return []
     target = session.config.target
@@ -274,9 +292,9 @@ async def check_schemas(session: Session) -> list[CheckResult]:
 
 def _schema_result(mapping: Mapping, status: Status, findings: list[Finding]) -> CheckResult:
     return CheckResult(
-        id=f"{mapping.name}::tool schema matches OpenAPI",
+        id=f"{mapping.name}::{_SCHEMA_CHECK}",
         mapping=mapping.name,
-        name="tool schema matches OpenAPI",
+        name=_SCHEMA_CHECK,
         kind=Kind.SCHEMA,
         dimension=Dimension.SCHEMA,
         status=status,

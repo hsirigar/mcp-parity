@@ -2,20 +2,31 @@
 
 import json
 import re
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
+
+from mcp_types import CallToolResult
 
 from mcp_parity.config import ErrorPattern, McpTool, RestEndpoint
 from mcp_parity.mcp_client import McpReply
 from mcp_parity.models import Observation, Outcome
 from mcp_parity.rest_client import RestReply
 
-# Tried after the user's own patterns. The masking and pydantic formats were verified
-# against FastMCP 4.2; the "code: message" forms are a common convention.
+# What the official SDKs put in front of a tool's own message: "Error executing tool x: " in
+# Python and "MCP error -32602: " in TypeScript.
+_SDK_PREFIX = re.compile(r"^(Error executing tool \S+: |MCP error -?\d+: )+")
+# Tried after the user's own patterns. The SDK formats were verified against FastMCP 4.2, the
+# Python SDK 2.4, and the TypeScript SDK 1.32; "code: message" is a common convention.
 DEFAULT_ERROR_PATTERNS = [
     ErrorPattern(pattern=pattern, outcome=outcome)
     for pattern, outcome in [
         (r"^\d+ validation errors? for call\[", Outcome.INVALID_INPUT),
+        # The prefix matters: any other validation error is a bug in the tool.
+        (
+            r"^Error executing tool \S+: \d+ validation errors? for \w+Arguments\b",
+            Outcome.INVALID_INPUT,
+        ),
         (r"^Input validation error", Outcome.INVALID_INPUT),
         (r"^(unauthenticated|unauthorized|401)\b", Outcome.UNAUTHENTICATED),
         (r"^(forbidden|permission[ _]denied|403|insufficient scope)\b", Outcome.FORBIDDEN),
@@ -24,10 +35,17 @@ DEFAULT_ERROR_PATTERNS = [
         (r"^(conflict|409)\b", Outcome.CONFLICT),
         (r"^(rate[ _]limited|429)\b", Outcome.RATE_LIMITED),
         (r"^(internal[ _]error|server[ _]error|500)\b", Outcome.SERVER_ERROR),
+        (r"^Output validation error", Outcome.SERVER_ERROR),
+        # A crash whose details the server withheld.
         (r"^Error calling tool '", Outcome.SERVER_ERROR),
+        (r"^Error executing tool \S+$", Outcome.SERVER_ERROR),
     ]
 ]
 _DATETIME = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:\d\d)$")
+_UNKNOWN_TOOL = re.compile(r"\bUnknown tool\b|\bTool \S+ (not found|disabled)", re.IGNORECASE)
+# Parts of a content block that describe it, or that are binary.
+_BLOCK_METADATA = {"type", "mimeType", "data", "blob"}
+_PROTOCOL_META = ("fastmcp", "io.modelcontextprotocol/")
 GATEWAY_STATUSES = {401, 403, 429}
 _MISSING = object()
 
@@ -49,8 +67,9 @@ def outcome_from_status(status: int) -> Outcome:
 
 
 def outcome_from_text(text: str, patterns: list[ErrorPattern]) -> Outcome:
+    message = _SDK_PREFIX.sub("", text)
     for entry in [*patterns, *DEFAULT_ERROR_PATTERNS]:
-        if re.search(entry.pattern, text, re.IGNORECASE):
+        if any(re.search(entry.pattern, form, re.IGNORECASE) for form in (text, message)):
             return entry.outcome
     return Outcome.UNCLASSIFIED_ERROR
 
@@ -65,7 +84,7 @@ def canonical_value(value: Any, rename: dict[str, str] | None = None) -> Any:
     if isinstance(value, str) and _DATETIME.match(value):
         try:
             return datetime.fromisoformat(value).astimezone(UTC).isoformat()
-        except ValueError:
+        except (ValueError, OverflowError):
             return value
     return value
 
@@ -98,18 +117,75 @@ def _parse(text: str) -> Any:
         return text or None
 
 
+def _strings(value: Any, *, keys: bool = True) -> Iterator[str]:
+    """Every piece of text in a JSON value, including JSON that is nested in a string."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if keys:
+                yield str(key)
+            elif key in _BLOCK_METADATA:
+                continue
+            yield from _strings(item, keys=keys)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item, keys=keys)
+    elif isinstance(value, str):
+        yield value
+        if isinstance(nested := _parse(value), dict | list):
+            yield from _strings(nested)
+    elif value is not None:
+        yield json.dumps(value)
+
+
+def _mcp_strings(result: CallToolResult) -> Iterator[str]:
+    """Everything a client can read. Servers do not always put the same in each part."""
+    for block in result.content:
+        yield from _strings(block.model_dump(mode="json", by_alias=True), keys=False)
+    if result.structured_content is not None:
+        yield json.dumps(result.structured_content, ensure_ascii=False)
+        yield from _strings(result.structured_content)
+    for key, item in (result.meta or {}).items():
+        if not key.startswith(_PROTOCOL_META):
+            yield from _strings(item)
+
+
 def observe_rest(reply: RestReply, endpoint: RestEndpoint) -> Observation:
     if reply.status is None:
         return Observation(outcome=Outcome.TRANSPORT_ERROR, message=reply.error)
     body = _parse(reply.text)
+    raw = "\n".join([reply.text, *_strings(body)])
     outcome = outcome_from_status(reply.status)
     if outcome is not Outcome.SUCCESS:
         detail = body.get("detail", body) if isinstance(body, dict) else body
-        message = detail if isinstance(detail, str) else json.dumps(detail)
-        return Observation(
-            outcome=outcome, http_status=reply.status, message=message, raw=reply.text
-        )
-    return _success(canonical_value(body), endpoint.result_path, reply.status, reply.text)
+        message = detail if isinstance(detail, str | None) else json.dumps(detail)
+        return Observation(outcome=outcome, http_status=reply.status, message=message, raw=raw)
+    return _success(canonical_value(body), endpoint.result_path, reply.status, raw)
+
+
+def _is_wrapped(result: CallToolResult, texts: list[str]) -> bool:
+    """Whether the structured content is a list or scalar inside `{"result": ...}`.
+
+    Structured content must be an object, so servers wrap other values. FastMCP says so. The
+    official Python SDK does not, but its text blocks hold the bare value: as a whole, or one
+    block per list item.
+    """
+    if (result.meta or {}).get("fastmcp", {}).get("wrap_result"):
+        return True
+    if set(result.structured_content or {}) != {"result"}:
+        return False
+    value = (result.structured_content or {})["result"]
+    if len(texts) == 1 and texts[0] and _parse(texts[0]) == value:
+        return True
+    items = _flatten(value)
+    return len(items) == len(texts) and all(
+        text == item or _parse(text) == item for text, item in zip(texts, items, strict=True)
+    )
+
+
+def _flatten(value: Any) -> list[Any]:
+    if isinstance(value, list):
+        return [leaf for item in value for leaf in _flatten(item)]
+    return [] if value is None else [value]
 
 
 def observe_mcp(
@@ -125,18 +201,22 @@ def observe_mcp(
                 message=f"the MCP endpoint answered HTTP {reply.http_status}",
             )
         if reply.rpc_code == -32602:
-            return Observation(outcome=Outcome.INVALID_INPUT, message=reply.error)
+            # The same code covers a tool that does not exist, which is not the caller's fault.
+            unknown = _UNKNOWN_TOOL.search(reply.error or "")
+            outcome = Outcome.UNCLASSIFIED_ERROR if unknown else Outcome.INVALID_INPUT
+            return Observation(outcome=outcome, message=reply.error, raw=reply.error or "")
         return Observation(outcome=Outcome.TRANSPORT_ERROR, message=reply.error)
 
     result = reply.result
-    text = "\n".join(block.text for block in result.content if block.type == "text")
-    raw = text if result.structured_content is None else json.dumps(result.structured_content)
+    texts = [block.text for block in result.content if block.type == "text"]
+    raw = "\n".join(_mcp_strings(result))
     if result.is_error:
-        return Observation(outcome=outcome_from_text(text, patterns), message=text, raw=text)
+        text = "\n".join(texts)
+        return Observation(outcome=outcome_from_text(text, patterns), message=text, raw=raw)
     data: Any = result.structured_content
     if data is None:
-        data = _parse(text)
-    elif (result.meta or {}).get("fastmcp", {}).get("wrap_result"):
-        # Structured content must be an object, so FastMCP wraps lists and scalars.
+        parsed = [_parse(text) for text in texts]
+        data = parsed if tool.blocks_are_items or len(parsed) > 1 else next(iter(parsed), None)
+    elif _is_wrapped(result, texts):
         data = data.get("result")
     return _success(canonical_value(data, rename), tool.result_path, None, raw)

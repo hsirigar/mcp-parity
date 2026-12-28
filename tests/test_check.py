@@ -124,6 +124,17 @@ mappings:
     mcp: {tool: custom_error}
     check_schema: false
     cases: [{name: custom, expect: {outcome: not_found}}]
+  - name: delete
+    rest: {method: DELETE, path: "/items/{item_id}"}
+    mcp: {tool: delete_item}
+    cases:
+      - {name: each its own, rest_args: {item_id: 1}, mcp_args: {item_id: 2}}
+      - {name: both gone, args: {item_id: 1}, expect: {outcome: not_found}}
+  - name: profile
+    rest: {path: /profile}
+    mcp: {tool: profile}
+    check_schema: false
+    cases: [{name: leak in text, expect: {must_not_contain: [Müller]}}]
   - name: typo
     rest: {path: /healthz}
     mcp: {tool: no_such_tool}
@@ -134,7 +145,7 @@ mappings:
 @pytest.fixture(scope="module")
 def extra(extra_url, tmp_path_factory):
     path = tmp_path_factory.mktemp("extra") / "parity.yaml"
-    path.write_text(EXTRA)
+    path.write_text(EXTRA, encoding="utf-8")
     return check(path, extra_url, timeout_seconds=1)
 
 
@@ -158,6 +169,18 @@ def test_a_validation_error_inside_a_tool_is_a_server_error(extra):
     assert extra["bad_output::tool bug"].status is Status.PASSED
 
 
+def test_a_write_can_use_a_different_record_on_each_interface(extra):
+    result = extra["delete::each its own"]
+    assert (result.status, result.findings) == (Status.PASSED, [])
+    assert (result.rest_args, result.args) == ({"item_id": 1}, {"item_id": 2})
+    assert extra["delete::both gone"].status is Status.PASSED
+
+
+def test_a_leak_that_only_the_model_sees_is_found(extra):
+    [finding] = extra["profile::leak in text"].findings
+    assert (finding.code, "MCP" in finding.message) == ("forbidden_content", True)
+
+
 def test_custom_error_patterns(extra):
     assert extra["custom_error::custom"].status is Status.PASSED
 
@@ -165,3 +188,80 @@ def test_custom_error_patterns(extra):
 def test_a_missing_tool_is_reported(extra):
     assert extra["typo::tool schema matches OpenAPI"].findings[0].code == "unknown_tool"
     assert extra["typo::typo"].status is Status.FAILED
+
+
+STALE = """
+version: 1
+name: Stale token
+target: {base_url: "http://placeholder"}
+identities: {alice: {bearer_token: expired-token}}
+mappings:
+  - name: get_order
+    rest: {path: "/orders/{order_id}"}
+    mcp: {tool: get_order}
+    read_only: true
+    check_schema: false
+    cases:
+      - {name: no expectation, as: alice, args: {order_id: 1001}}
+      - {name: declared, as: alice, args: {order_id: 1001}, expect: {outcome: unauthenticated}}
+"""
+
+
+def test_two_rejections_of_an_expired_token_are_not_agreement(fixed_url, tmp_path):
+    path = tmp_path / "parity.yaml"
+    path.write_text(STALE)
+    results = check(path, fixed_url)
+    failed = results["get_order::no expectation"]
+    assert failed.status is Status.FAILED
+    assert [f.code for f in failed.findings] == ["outcome", "outcome", "agreed_but_wrong"]
+    assert "Check its credentials" in failed.findings[0].hint
+    assert results["get_order::declared"].status is Status.PASSED
+
+
+@pytest.mark.parametrize("written", ["2026-11-02T09:30:00Z", "2026-11-02T10:30:00+01:00"])
+def test_an_expected_timestamp_can_be_copied_from_the_response(fixed_url, tmp_path, written):
+    path = tmp_path / "parity.yaml"
+    contract = STALE.replace("expired-token", "demo-acme-admin")
+    # Unquoted, as people write it.
+    path.write_text(
+        contract.replace("outcome: unauthenticated", f"body: {{created_at: {written}}}")
+    )
+    assert check(path, fixed_url)["get_order::declared"].findings == []
+
+
+SDK = """
+version: 1
+name: Official SDK
+target: {base_url: "http://placeholder"}
+mappings:
+  - name: get_order
+    rest: {path: "/orders/{order_id}"}
+    mcp: {tool: get_order}
+    cases:
+      - {name: ok, args: {order_id: 1}, expect: {body: {id: 1}}}
+      - {name: missing, args: {order_id: 7}, expect: {outcome: not_found}}
+      - {name: invalid, args: {order_id: 0}, expect: {outcome: invalid_input}}
+  - name: tags
+    rest: {path: /tags}
+    mcp: {tool: list_tags}
+    cases:
+      - {name: all, expect: {body: [a, ab, b]}}
+      - {name: one, args: {prefix: b}}
+      - {name: none, args: {prefix: x}, expect: {body: []}}
+  - name: count
+    rest: {path: /count}
+    mcp: {tool: count}
+    cases: [{name: scalar, expect: {body: 3}}]
+  - name: crash
+    rest: {path: /crash}
+    mcp: {tool: crash}
+    cases: [{name: both, expect: {outcome: server_error}}]
+"""
+
+
+def test_a_correct_server_built_with_the_official_sdk_passes(sdk_url, tmp_path):
+    path = tmp_path / "parity.yaml"
+    path.write_text(SDK)
+    results = check(path, sdk_url)
+    assert len(results) == 12
+    assert {r.id: r.findings for r in results.values() if r.status is not Status.PASSED} == {}

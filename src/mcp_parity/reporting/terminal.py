@@ -77,6 +77,8 @@ def _details(result: CheckResult) -> Panel:
     facts.add_column()
     if result.identity:
         facts.add_row("call", Text(f"{result.tool}({_short(result.args)}) as {result.identity}"))
+    if result.rest_args is not None:
+        facts.add_row("REST args", Text(_short(result.rest_args)))
     if result.expected:
         facts.add_row("expected", Text(" or ".join(result.expected["outcome"])))
     for name, seen in (

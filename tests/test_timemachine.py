@@ -100,6 +100,27 @@ def test_only_read_only_tools_are_called_and_echoed_secrets_are_removed(extra_ur
     assert {result.status for result in results} == {Status.PASSED}
 
 
+def test_an_answer_that_contradicts_the_contract_is_not_recorded(fixed_url):
+    current = session(fixed_url)
+    current.config.identities["acme_admin"].bearer_token = "expired-token"
+    current.config.discovery_identity = "acme_support"
+    recording, skipped = asyncio.run(record(current))
+    assert "acme_admin" not in {call.identity for call in recording.calls}
+    reason = "get_order::admin reads an order: answered 'unauthenticated' instead of 'success'"
+    assert reason in skipped
+
+
+def test_replay_can_be_limited(fixed_url, recording_path):
+    config = load_config(CONTRACT, base_url=fixed_url, environ={})
+    results = asyncio.run(
+        replay(Session(config, ("Unknown Order",)), load_recording(recording_path))
+    )
+    assert [result.id for result in results] == [
+        "replay::get_order::unknown order",
+        "replay::get_order_status::unknown order",
+    ]
+
+
 def test_an_edited_recording_cannot_call_other_tools(extra_url, safety, tmp_path):
     recording, _ = asyncio.run(record(session(extra_url, safety)))
     data = json.loads(recording.model_dump_json())

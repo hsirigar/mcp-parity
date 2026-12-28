@@ -17,6 +17,11 @@ _CREDENTIAL_TEXT = re.compile(
     r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}"  # Authorization header values
     r"|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*",  # JSON Web Tokens
 )
+# Standard headers that describe a request. Any other configured header may be a credential.
+_ORDINARY_HEADERS = {
+    *("accept", "accept-encoding", "accept-language", "cache-control", "content-type"),
+    *("host", "mcp-protocol-version", "origin", "referer", "user-agent"),
+}
 # Replacing very short values would corrupt unrelated text.
 _MIN_SECRET_LENGTH = 6
 
@@ -26,11 +31,15 @@ class Redactor:
         secrets: set[str] = set()
         for identity in config.identities.values():
             if identity.bearer_token:
-                secrets.add(identity.bearer_token)
-            for name, value in (identity.for_rest() | identity.for_mcp()).items():
-                if _SENSITIVE_KEY.search(name):
-                    # The whole value, and the credential after a scheme such as "Bearer".
-                    secrets.update({value, value.rpartition(" ")[2]})
+                secrets.add(identity.bearer_token.strip())
+            public = _ORDINARY_HEADERS | {name.lower() for name in identity.public_headers}
+            for name, value in [*identity.for_rest().items(), *identity.for_mcp().items()]:
+                if name.lower() in public:
+                    continue
+                # The whole value, and the credential after a scheme such as "Bearer".
+                secrets.update({value.strip(), value.strip().rpartition(" ")[2]})
+                if name.lower() == "cookie":
+                    secrets.update(part.partition("=")[2].strip() for part in value.split(";"))
         # Longest first, so a secret containing another one is replaced whole.
         self._secrets = sorted(
             (secret for secret in secrets if len(secret) >= _MIN_SECRET_LENGTH),

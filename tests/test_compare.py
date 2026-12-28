@@ -48,6 +48,29 @@ def test_order_and_tolerance_are_opt_in():
     assert paths(1.0, 1.004, float_tolerance=0.01) == []
 
 
+def test_large_integers_are_compared_exactly():
+    assert paths(1234567890123456789, 1234567890123456788) == ["$"]
+    assert paths(2**53 + 1, float(2**53)) == ["$"]
+    assert paths(10**400, 1.5, float_tolerance=1) == ["$"]
+    assert paths(1234567890123456789, 1234567890123456788, float_tolerance=1) == []
+
+
+def test_ignore_order_pairs_items_by_what_is_compared():
+    left = [{"at": 5, "id": 1}, {"at": 1, "id": 2}]
+    right = [{"at": 1, "id": 1}, {"at": 2, "id": 2}]
+    assert paths(left, right, ignore_order=True, ignore_fields=["at"]) == []
+    actual = [{"a": 1, "id": 2}, {"a": 9, "id": 1}]
+    assert paths([{"id": 1}, {"id": 2}], actual, subset=True, ignore_order=True) == []
+    # The first item matches both. It must leave the only match of the second one free.
+    assert paths([{}, {"id": 1}], [{"id": 1}, {"id": 2}], subset=True, ignore_order=True) == []
+    assert paths([1.0, 1.01], [1.018, 1.009], ignore_order=True, float_tolerance=0.0095) == []
+
+
+def test_ignore_order_still_reports_real_differences_at_their_own_index():
+    assert paths([3, 1, 2], [2, 9, 3], ignore_order=True) == ["$[1]"]
+    assert paths([1, 1, 2], [1, 2, 2], ignore_order=True) == ["$[1]"]
+
+
 def test_ignored_fields_match_by_name_or_path_suffix():
     left = {"at": 1, "order": {"at": 1, "id": 1}}
     right = {"at": 2, "order": {"at": 2, "id": 1}}

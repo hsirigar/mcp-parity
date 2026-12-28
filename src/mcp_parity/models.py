@@ -84,6 +84,8 @@ class CheckResult(BaseModel):
     endpoint: str | None = None
     identity: str | None = None
     args: dict[str, Any] = Field(default_factory=dict)
+    # Set only if the REST request used different arguments.
+    rest_args: dict[str, Any] | None = None
     expected: dict[str, Any] | None = None
     rest: Observation | None = None
     mcp: Observation | None = None

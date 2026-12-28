@@ -3,12 +3,11 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, TypeVar, cast
+from typing import Any, TypeVar
 
 import httpx2
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
-from mcp.shared._httpx_utils import McpHttpClientFactory
 from mcp_types import CallToolResult, Tool
 
 from mcp_parity.errors import TargetError
@@ -61,14 +60,24 @@ class McpClient:
             if response.request.method == "POST":
                 last_status = response.status_code
 
-        def client_factory(**kwargs: Any) -> httpx2.AsyncClient:
-            kwargs.setdefault("timeout", httpx2.Timeout(self._timeout, read=None))
-            return httpx2.AsyncClient(event_hooks={"response": [note_status]}, **kwargs)
+        def client_factory(
+            headers: dict[str, str] | None = None,
+            timeout: httpx2.Timeout | None = None,
+            auth: httpx2.Auth | None = None,
+            **options: Any,
+        ) -> httpx2.AsyncClient:
+            return httpx2.AsyncClient(
+                headers=headers,
+                timeout=timeout or httpx2.Timeout(self._timeout, read=None),
+                auth=auth,
+                event_hooks={"response": [note_status]},
+                **options,
+            )
 
         transport = StreamableHttpTransport(
             self._url,
             headers=headers,
-            httpx_client_factory=cast(McpHttpClientFactory, client_factory),
+            httpx_client_factory=client_factory,
         )
         try:
             async with (

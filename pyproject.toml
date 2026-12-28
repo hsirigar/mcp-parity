@@ -22,10 +22,15 @@ dependencies = [
     "fastmcp-slim[client]>=4.2.11,<5",
     "httpx2>=2.0,<3",
     "jinja2>=3.1.5",
+    "mcp-types>=2.0,<3",
     "pydantic>=2.9",
     "pyyaml>=6.0",
     "rich>=13.9",
 ]
+
+[project.urls]
+Repository = "https://github.com/hsirigar/mcp-parity"
+Issues = "https://github.com/hsirigar/mcp-parity/issues"
 
 [project.scripts]
 mcp-parity = "mcp_parity.cli:main"

@@ -3,14 +3,16 @@
 import time
 from typing import Annotated, Any
 
-from fastapi import FastAPI, Header
+from fastapi import FastAPI, Header, HTTPException
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
+from fastmcp.tools import ToolResult
 from pydantic import BaseModel, Field
 
 app = FastAPI(title="Extra")
 mcp = app.mcp("/assistant")
 writes: list[str] = []
+items = {1, 2}
 
 
 class QuoteRequest(BaseModel):
@@ -80,6 +82,37 @@ def bad_output() -> QuoteRequest:
 @mcp.tool(name="custom_error")
 def custom_error() -> int:
     raise ToolError("E-1234 no such thing")
+
+
+def delete(item_id: int) -> bool:
+    known = item_id in items
+    items.discard(item_id)
+    return known
+
+
+@app.delete("/items/{item_id}")
+def delete_item(item_id: int) -> dict[str, bool]:
+    if not delete(item_id):
+        raise HTTPException(404, "no such item")
+    return {"deleted": True}
+
+
+@mcp.tool(name="delete_item")
+def delete_item_tool(item_id: int) -> dict[str, bool]:
+    if not delete(item_id):
+        raise ToolError("not_found: no such item")
+    return {"deleted": True}
+
+
+@app.get("/profile")
+def profile() -> dict[str, int]:
+    return {"id": 1}
+
+
+@mcp.tool(name="profile")
+def profile_tool() -> ToolResult:
+    # What a model reads and what a program reads can differ.
+    return ToolResult(content="Profile 1, owned by Müller", structured_content={"id": 1})
 
 
 @mcp.tool(name="write", annotations={"readOnlyHint": False})

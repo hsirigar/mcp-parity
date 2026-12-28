@@ -64,3 +64,8 @@ def regressed_url() -> Iterator[str]:
 @pytest.fixture(scope="session")
 def extra_url() -> Iterator[str]:
     yield from _serve("tests.extra_app:app")
+
+
+@pytest.fixture(scope="session")
+def sdk_url() -> Iterator[str]:
+    yield from _serve("tests.sdk_app:app")

@@ -4,13 +4,16 @@ import json
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+from click.testing import CliRunner
 
+from mcp_parity.cli import main
 from mcp_parity.models import CheckResult, Dimension, Kind, Observation, Outcome, Report, Status
-from mcp_parity.reporting import html
+from mcp_parity.reporting import html, junit
 from tests.conftest import CONTRACT
 
 COMMAND = str(Path(sys.executable).parent / "mcp-parity")
@@ -54,6 +57,39 @@ def test_failing_contract_exits_with_1_and_all_reports_agree(broken_url, tmp_pat
     assert "http" not in re.sub(r"http://127\.0\.0\.1:\d+", "", page).split("</head>")[0]
     for output in (result.stdout, json_path.read_text(), page):
         assert "demo-acme-admin" not in output
+
+
+def test_junit_report(broken_url, tmp_path):
+    path = tmp_path / "junit.xml"
+    run("check", "--config", CONTRACT, "--base-url", broken_url, "--replay", "--junit", path)
+    root = ET.parse(path).getroot()
+    [suite] = root
+    assert (suite.get("tests"), len(suite)) == ("68", 68)
+    assert suite.get("failures") == str(len(root.findall(".//failure")))
+    case = suite.find("testcase[@name='unknown order'][@classname='get_order_status']")
+    assert "REST answered 'not_found'" in case.find("failure").text
+    assert suite.find("testcase[@classname='replay::get_order']") is not None
+    assert "demo-acme-admin" not in path.read_text(encoding="utf-8")
+
+
+def test_only_runs_the_selected_checks(broken_url):
+    arguments = ("check", "--config", CONTRACT, "--base-url", broken_url, "--only")
+    one = run(*arguments, "get_order::unknown order")
+    assert (one.returncode, "1 checks: 1 passed" in one.stdout) == (0, True)
+    two = run(*arguments, "get_order::unknown order", "-k", "check_inventory::tool schema")
+    assert "2 checks: 2 passed" in two.stdout
+    none = run(*arguments, "nothing like this")
+    assert (none.returncode, "no check matches" in none.stderr) == (2, True)
+
+
+def test_a_crash_of_the_toolkit_does_not_look_like_a_failed_check(monkeypatch):
+    def crash(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("mcp_parity.cli.load_config", crash)
+    result = CliRunner().invoke(main, ["check"])
+    assert result.exit_code == 4
+    assert "bug in mcp-parity" in result.stderr
 
 
 def test_record_then_replay(fixed_url, regressed_url, tmp_path):
@@ -106,6 +142,8 @@ def test_html_escapes_responses():
         results=[result],
     )
     assert "<script" not in html.render(report)
+    report.results[0].name = "control \x00 character"
+    assert ET.fromstring(junit.render(report))[0][0].get("name") == "control \ufffd character"
 
 
 def test_the_full_matrix_fits_an_80_column_terminal(fixed_url):

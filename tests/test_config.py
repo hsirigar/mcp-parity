@@ -49,6 +49,7 @@ def test_security_cases_must_state_the_correct_decision(tmp_path, dimension):
         ({"target": {"base_url": "localhost"}}, "absolute http"),
         ({"error_patterns": [{"pattern": "(", "outcome": "forbidden"}]}, "invalid regular"),
         ({"mappings": []}, "at least 1 item"),
+        ({"case": {"args": {"id": 1, "x": float("nan")}}}, "must be JSON values"),
     ],
 )
 def test_mistakes_are_reported(tmp_path, changes, message):
@@ -61,6 +62,21 @@ def test_environment_variables(tmp_path):
     assert load_config(path, environ={"TOKEN": "s"}).identities["a"].bearer_token == "s"
     with pytest.raises(ConfigError, match="TOKEN is not set"):
         load_config(path, environ={})
+
+
+def test_unquoted_dates_stay_text(tmp_path):
+    path = write(tmp_path)
+    path.write_text(path.read_text().replace("id: 1", "id: 1\n      day: 2026-01-01"))
+    text = path.read_text()
+    assert "day: 2026-01-01" in text
+    assert load_config(path).mappings[0].cases[0].args == {"id": 1, "day": "2026-01-01"}
+
+
+def test_arguments_can_differ_per_interface(tmp_path):
+    case = {"args": {"soft": True}, "rest_args": {"id": 1}, "mcp_args": {"id": 2}}
+    parsed = load_config(write(tmp_path, case=case)).mappings[0].cases[0]
+    assert parsed.for_rest == {"soft": True, "id": 1}
+    assert parsed.for_mcp == {"soft": True, "id": 2}
 
 
 def test_errors_do_not_reveal_credentials(tmp_path):

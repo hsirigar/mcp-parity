@@ -1,3 +1,5 @@
+import json
+
 import pytest
 from mcp_types import CallToolResult, TextContent
 
@@ -42,6 +44,28 @@ def test_rest_status(status, outcome):
         ("Error calling tool 'get_order'", Outcome.SERVER_ERROR),
         ("Unknown tool: 'x'", Outcome.UNCLASSIFIED_ERROR),
         ("the order was not found", Outcome.UNCLASSIFIED_ERROR),
+        # The official Python SDK.
+        ("Error executing tool get_order: not_found: order 1", Outcome.NOT_FOUND),
+        ("Error executing tool a: Error executing tool b: forbidden: x", Outcome.FORBIDDEN),
+        (
+            "Error executing tool add: 1 validation error for addArguments\nx",
+            Outcome.INVALID_INPUT,
+        ),
+        (
+            "Error executing tool add: 1 validation error for Order\nx",
+            Outcome.UNCLASSIFIED_ERROR,
+        ),
+        ("Error executing tool add", Outcome.SERVER_ERROR),
+        # The official TypeScript SDK.
+        (
+            "MCP error -32602: Input validation error: Invalid arguments for tool add: x",
+            Outcome.INVALID_INPUT,
+        ),
+        (
+            "MCP error -32602: Output validation error: Invalid structured content for tool add",
+            Outcome.SERVER_ERROR,
+        ),
+        ("MCP error -32602: Tool nope not found", Outcome.UNCLASSIFIED_ERROR),
     ],
 )
 def test_mcp_error_text(text, outcome):
@@ -51,6 +75,19 @@ def test_mcp_error_text(text, outcome):
 def test_user_patterns_take_precedence():
     pattern = ErrorPattern(pattern="^not_found: secret", outcome=Outcome.FORBIDDEN)
     assert tool_error("not_found: secret", [pattern]) is Outcome.FORBIDDEN
+    # They may describe the tool's own message, without what an SDK puts in front of it.
+    wrapped = "Error executing tool x: not_found: secret"
+    assert tool_error(wrapped, [pattern]) is Outcome.FORBIDDEN
+
+
+def test_a_missing_tool_never_looks_like_rejected_input():
+    def outcome(message):
+        reply = McpReply(rpc_code=-32602, error=f"McpError: {message}")
+        return observe_mcp(reply, TOOL, [], {}).outcome
+
+    assert outcome("Invalid arguments for tool x") is Outcome.INVALID_INPUT
+    assert outcome("Unknown tool: x") is Outcome.UNCLASSIFIED_ERROR
+    assert outcome("MCP error -32602: Tool x not found") is Outcome.UNCLASSIFIED_ERROR
 
 
 def test_only_auth_statuses_of_the_mcp_endpoint_say_something_about_the_call():
@@ -79,6 +116,73 @@ def test_results_are_unwrapped_renamed_and_in_utc():
 def test_a_real_field_named_result_is_not_unwrapped():
     plain = CallToolResult(content=[], structured_content={"result": 1})
     assert observe_mcp(McpReply(result=plain), TOOL, [], {}).data == {"result": 1}
+
+
+@pytest.mark.parametrize(
+    ("value", "texts"),
+    [
+        (["a", "b"], ["a", "b"]),
+        ([], []),
+        ([], ["[]"]),
+        ([1, 2], ["[1, 2]"]),
+        (None, []),
+        (5, ["5"]),
+        ("5", ["5"]),
+        ([{"id": 1}, {"id": 2}], ['{"id":1}', '{"id":2}']),
+        ([[1, 2], [3]], ["1", "2", "3"]),
+    ],
+)
+def test_the_wrapper_of_the_official_python_sdk_is_recognised(value, texts):
+    content = [TextContent(type="text", text=text) for text in texts]
+    result = CallToolResult(content=content, structured_content={"result": value})
+    assert observe_mcp(McpReply(result=result), TOOL, [], {}).data == value
+
+
+def test_an_object_that_only_has_a_result_field_is_not_unwrapped():
+    content = [TextContent(type="text", text='{"result": [1]}')]
+    result = CallToolResult(content=content, structured_content={"result": [1]})
+    assert observe_mcp(McpReply(result=result), TOOL, [], {}).data == {"result": [1]}
+
+
+def test_lists_as_one_text_block_per_item():
+    def data(tool, *texts):
+        result = CallToolResult(content=[TextContent(type="text", text=text) for text in texts])
+        return observe_mcp(McpReply(result=result), tool, [], {}).data
+
+    assert data(TOOL, '{"id": 1}', "b") == [{"id": 1}, "b"]
+    assert data(TOOL, "a") == "a"
+    items = McpTool(tool="x", blocks_are_items=True)
+    assert data(items, "a") == ["a"]
+    assert data(items) == []
+
+
+def test_everything_a_client_can_read_is_searched_for_forbidden_content():
+    def raw(**parts):
+        result = CallToolResult.model_validate({"content": []} | parts)
+        return observe_mcp(McpReply(result=result), TOOL, [], {}).raw
+
+    leak = "Müller"
+    escaped = json.dumps({"name": leak})
+    assert leak not in escaped
+    assert leak in raw(structured_content={"name": leak})
+    assert leak in raw(
+        structured_content={"id": 1}, content=[{"type": "text", "text": f"by {leak}"}]
+    )
+    assert leak in raw(content=[{"type": "text", "text": escaped}])
+    assert leak in raw(_meta={"owner": leak})
+    resource = {"uri": "file:///x", "mimeType": "text/plain", "text": leak}
+    searched = raw(content=[{"type": "resource", "resource": resource}])
+    assert leak in searched
+    assert "mimeType" not in searched
+    assert "text/plain" not in searched
+    assert leak in observe_rest(RestReply(200, escaped), ENDPOINT).raw
+    assert leak in observe_rest(RestReply(404, escaped), ENDPOINT).raw
+
+
+def test_unusual_bodies():
+    assert observe_rest(RestReply(401, ""), ENDPOINT).message is None
+    first_day = '"0001-01-01T00:00:00+05:00"'
+    assert observe_rest(RestReply(200, first_day), ENDPOINT).data == json.loads(first_day)
 
 
 def test_text_only_results_are_parsed_as_json():

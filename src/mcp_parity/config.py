@@ -1,5 +1,6 @@
 """The YAML configuration: loading, environment variables, and validation."""
 
+import json
 import os
 import re
 from collections.abc import Mapping as MappingABC
@@ -51,6 +52,16 @@ def _as_list(value: Any) -> Any:
     return [value] if isinstance(value, str) else value
 
 
+class _Loader(yaml.SafeLoader):
+    """Keeps unquoted dates as text. JSON has no dates, so a contract cannot mean one."""
+
+
+_Loader.yaml_implicit_resolvers = {
+    first: [(tag, regexp) for tag, regexp in resolvers if tag != "tag:yaml.org,2002:timestamp"]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+
 HttpUrl = Annotated[str, AfterValidator(_http_url)]
 Regex = Annotated[str, AfterValidator(_regex)]
 
@@ -90,6 +101,8 @@ class Identity(StrictModel):
     headers: dict[str, str] = Field(default_factory=dict, repr=False)
     rest_headers: dict[str, str] = Field(default_factory=dict, repr=False)
     mcp_headers: dict[str, str] = Field(default_factory=dict, repr=False)
+    # Names of headers that hold no credential, such as a tenant. All others are redacted.
+    public_headers: list[str] = Field(default_factory=list)
 
     def _common(self) -> dict[str, str]:
         bearer = {"Authorization": f"Bearer {self.bearer_token}"} if self.bearer_token else {}
@@ -151,6 +164,9 @@ class RestEndpoint(StrictModel):
 class McpTool(StrictModel):
     tool: str
     result_path: str | None = None
+    # For servers that return a list as one text block per item, without structured content.
+    # Several blocks are always read as a list. This also covers lists of one item or none.
+    blocks_are_items: bool = False
 
 
 class Expectation(StrictModel):
@@ -176,19 +192,37 @@ class Case(StrictModel):
     name: str
     dimension: Dimension = Dimension.RESPONSE
     identity: str = Field(default=ANONYMOUS, alias="as")
+    # Under their MCP names, for both interfaces.
     args: dict[str, Any] = Field(default_factory=dict)
-    expect: Expectation | None = None
+    # Changes to `args` for one interface, so that a write can use a different record on each.
+    rest_args: dict[str, Any] = Field(default_factory=dict)
+    mcp_args: dict[str, Any] = Field(default_factory=dict)
+    # Without it both interfaces must succeed. Two rejections, for example of an expired token,
+    # are not agreement.
+    expect: Expectation = Field(default_factory=Expectation)
 
     @model_validator(mode="after")
     def _check(self) -> Self:
         if self.dimension in (Dimension.SCHEMA, Dimension.REGRESSION):
             raise ValueError(f"'{self.dimension}' checks are generated, not written as cases")
-        if self.expect is None and self.dimension in SECURITY_DIMENSIONS:
+        if "expect" not in self.model_fields_set and self.dimension in SECURITY_DIMENSIONS:
             raise ValueError(
                 f"a '{self.dimension}' case needs 'expect.outcome': "
                 "REST and MCP can agree on the wrong decision"
             )
+        try:
+            json.dumps([self.for_rest, self.for_mcp], allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"arguments must be JSON values: {exc}") from exc
         return self
+
+    @property
+    def for_rest(self) -> dict[str, Any]:
+        return self.args | self.rest_args
+
+    @property
+    def for_mcp(self) -> dict[str, Any]:
+        return self.args | self.mcp_args
 
 
 class Mapping(StrictModel):
@@ -209,7 +243,7 @@ class Mapping(StrictModel):
         if duplicates := {name for name in names if names.count(name) > 1}:
             raise ValueError(f"duplicate case names: {sorted(duplicates)}")
         for case in self.cases:
-            sent = {self.rest.arg_names.get(arg, arg) for arg in case.args}
+            sent = {self.rest.arg_names.get(arg, arg) for arg in case.for_rest}
             if missing := set(self.rest.path_params) - sent:
                 raise ValueError(
                     f"case '{case.name}' has no argument for path parameter(s) {sorted(missing)}"
@@ -279,7 +313,8 @@ def load_config(
     environ: MappingABC[str, str] | None = None,
 ) -> ParityConfig:
     try:
-        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+        # _Loader is a SafeLoader.
+        raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)  # noqa: S506
     except OSError as exc:
         raise ConfigError(f"cannot read {path}: {exc.strerror}") from exc
     except (yaml.YAMLError, UnicodeDecodeError) as exc:

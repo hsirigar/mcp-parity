@@ -1,3 +1,5 @@
+import pytest
+
 from mcp_parity.config import Identity, load_config
 from mcp_parity.redact import REDACTED, Redactor, safe_url
 from tests.conftest import CONTRACT
@@ -6,7 +8,8 @@ from tests.conftest import CONTRACT
 def redactor():
     config = load_config(CONTRACT, environ={})
     config.identities["key"] = Identity(
-        headers={"X-Api-Key": "key-123456", "X-Tenant": "acme-tenant"}
+        headers={"X-Api-Key": "key-123456", "X-Tenant": "acme-tenant"},
+        public_headers=["x-tenant"],
     )
     return Redactor(config)
 
@@ -16,6 +19,34 @@ def test_configured_credentials_are_removed_wherever_they_appear():
     text = str(redactor().scrub(value))
     assert "demo-acme-admin" not in text
     assert "key-123456" not in text
+
+
+@pytest.mark.parametrize(
+    ("header", "value", "echoed"),
+    [
+        ("X-Auth", "super-secret-1", "super-secret-1"),
+        ("Ocp-Apim-Subscription-Key", "super-secret-1", "super-secret-1"),
+        ("X-Signature", "v1 super-secret-1", "super-secret-1"),
+        ("Cookie", "theme=dark; session=super-secret-1; x=1", "super-secret-1"),
+        ("X-Auth", "super-secret-1\n", "b'super-secret-1\\n'"),
+    ],
+)
+def test_every_configured_header_is_a_credential_unless_declared_public(header, value, echoed):
+    config = load_config(CONTRACT, environ={})
+    config.identities["key"] = Identity(headers={header: value, "Accept": "application/json"})
+    redactor = Redactor(config)
+    assert "super-secret-1" not in redactor.scrub(echoed)
+    assert redactor.scrub("application/json") == "application/json"
+    config.identities["key"].public_headers = [header]
+    assert "super-secret-1" in Redactor(config).scrub(echoed)
+
+
+def test_an_interface_specific_header_does_not_hide_the_other_one():
+    config = load_config(CONTRACT, environ={})
+    config.identities["key"] = Identity(
+        rest_headers={"X-Auth": "rest-secret"}, mcp_headers={"X-Auth": "mcp-secret"}
+    )
+    assert Redactor(config).scrub(["rest-secret", "mcp-secret"]) == [REDACTED, REDACTED]
 
 
 def test_unknown_credentials_are_recognised_by_field_name_or_format():

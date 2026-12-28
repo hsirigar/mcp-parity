@@ -21,8 +21,9 @@ _KEYWORDS = [
 _LOWER_BOUNDS = {"minimum", "exclusiveMinimum", "minLength", "minItems"}
 _UPPER_BOUNDS = {"maximum", "exclusiveMaximum", "maxLength", "maxItems"}
 _LEAKED_DEPENDENCY = (
-    "FastMCP does not recognise FastAPI's Depends(). If this parameter is a dependency, clients "
-    "can supply or forge it: use Depends from fastmcp.dependencies for the tool."
+    "If the server should supply this value, clients can now supply or forge it. FastMCP does not "
+    "recognise FastAPI's Depends(): use Depends from fastmcp.dependencies for the tool. If the "
+    "argument is intended, list it in 'schema_ignore'."
 )
 
 
@@ -50,23 +51,32 @@ def canonical(schema: Any, root: Schema, seen: tuple[str, ...] = ()) -> Schema:
             target = target.get(part, {}) if isinstance(target, dict) else {}
         siblings = {key: value for key, value in schema.items() if key != "$ref"}
         return canonical({**target, **siblings}, root, (*seen, ref))
-    if len(schema.get("allOf", [])) == 1:
-        rest = {key: value for key, value in schema.items() if key != "allOf"}
-        return canonical({**schema["allOf"][0], **rest}, root, seen)
+    if schema.get("nullable") is True:
+        return canonical(_with_null(schema), root, seen)
+    if isinstance(names := schema.get("type"), list):
+        return canonical(_one_type_each(schema, names), root, seen)
+    if members := schema.get("allOf"):
+        outer = {key: value for key, value in schema.items() if key != "allOf"}
+        return _intersection([canonical(item, root, seen) for item in [*members, outer]])
 
     result: Schema = {
         key: schema[key] for key in _KEYWORDS if key in schema and schema[key] is not None
     }
+    # In OpenAPI 3.0 an exclusive bound is a flag next to the bound itself.
+    for flag, bound in (("exclusiveMinimum", "minimum"), ("exclusiveMaximum", "maximum")):
+        if isinstance(result.get(flag), bool) and result.pop(flag) and bound in result:
+            result[flag] = result.pop(bound)
     if "const" in schema:
         result["enum"] = [schema["const"]]
     if "enum" in result:
         result["enum"] = sorted(result["enum"], key=str)
         result.pop("type", None)  # Implied by the values.
     variants = schema.get("anyOf") or schema.get("oneOf")
-    if isinstance(result.get("type"), list):
-        variants = [{**schema, "type": name} for name in result.pop("type")]
     if variants:
-        options = [canonical(variant, root, seen) for variant in variants]
+        options: list[Schema] = []
+        for option in (canonical(variant, root, seen) for variant in variants):
+            nested = option["anyOf"] if set(option) == {"anyOf"} else [option]
+            options += [item for item in nested if item not in options]
         result["anyOf"] = sorted(options, key=lambda item: json.dumps(item, sort_keys=True))
     if "items" in schema:
         result["items"] = canonical(schema["items"], root, seen)
@@ -75,6 +85,73 @@ def canonical(schema: Any, root: Schema, seen: tuple[str, ...] = ()) -> Schema:
             name: canonical(value, root, seen) for name, value in properties.items()
         }
         result["required"] = sorted(schema.get("required", []))
+    return result
+
+
+def _split_default(schema: Schema, *without: str) -> tuple[Schema, Schema]:
+    default = {"default": schema["default"]} if "default" in schema else {}
+    dropped = {"default", *without}
+    return default, {key: value for key, value in schema.items() if key not in dropped}
+
+
+def _with_null(schema: Schema) -> Schema:
+    """OpenAPI 3.0 writes `nullable: true` where JSON Schema has a null type."""
+    default, inner = _split_default(schema, "nullable")
+    return {**default, "anyOf": [_without_null(inner), {"type": "null"}]}
+
+
+def _one_type_each(schema: Schema, names: list[str]) -> Schema:
+    """Write `type: [string, null]` as `anyOf`, which is what pydantic generates."""
+    if len(names) == 1:
+        return {**schema, "type": names[0]}
+    default, inner = _split_default(schema, "type")
+    if "null" in names:
+        inner = _without_null(inner)
+    return {
+        **default,
+        "anyOf": [{"type": "null"} if n == "null" else {**inner, "type": n} for n in names],
+    }
+
+
+def _without_null(schema: Schema) -> Schema:
+    if None not in schema.get("enum", []):
+        return schema
+    return {**schema, "enum": [value for value in schema["enum"] if value is not None]}
+
+
+def _intersection(schemas: list[Schema]) -> Schema:
+    """Combine canonical schemas that all apply, as in `allOf`."""
+    result: Schema = {}
+    conflicts: list[Schema] = []
+    for schema in schemas:
+        for key, value in schema.items():
+            current: Any = result.get(key)
+            if key not in result or current == value or key == "default":
+                result[key] = value
+            elif key == "properties":
+                names = {**current, **value}
+                result[key] = {
+                    name: _intersection([part[name] for part in (current, value) if name in part])
+                    for name in names
+                }
+            elif key == "required":
+                result[key] = sorted({*current, *value})
+            elif key == "items":
+                result[key] = _intersection([current, value])
+            elif key == "enum":
+                result[key] = [item for item in current if item in value]
+            elif key in _LOWER_BOUNDS:
+                result[key] = max(current, value)
+            elif key in _UPPER_BOUNDS:
+                result[key] = min(current, value)
+            elif key == "type" and {current, value} == {"integer", "number"}:
+                result[key] = "integer"
+            else:  # Two patterns, for example. Keep both, so that a difference stays visible.
+                conflicts.append({key: value})
+    if "enum" in result:
+        result.pop("type", None)
+    if conflicts:
+        result["allOf"] = sorted(conflicts, key=lambda item: json.dumps(item, sort_keys=True))
     return result
 
 
@@ -104,6 +181,10 @@ def compare_with_operation(
     rest_output = _rest_output(openapi, operation, mapping.rest.result_path)
     mcp_output = _tool_output(tool, mapping.mcp.result_path)
     if rest_output and mcp_output:
+        # The official Python SDK wraps lists and scalars without marking the schema.
+        wrapped = mcp_output.get("properties", {})
+        if set(wrapped) == {"result"} and "result" not in rest_output.get("properties", {}):
+            mcp_output = wrapped["result"]
         renamed = _rename(mcp_output, options.rename_mcp_fields)
         findings += _compare_outputs(rest_output, renamed, options, "$")
     return findings
@@ -331,27 +412,60 @@ def _input_changes(
             elif old[name].required and not new[name].required:
                 changes.compatible.append(f"Argument '{name}' became optional.")
             if old[name].schema != new[name].schema:
-                before, after = _only_differences(old[name].schema, new[name].schema)
-                if _only_loosens(before, after):
+                if _accepts_all(new[name].schema, old[name].schema):
                     changes.compatible.append(f"Argument '{name}' accepts more values.")
                 else:
+                    before, after = _only_differences(old[name].schema, new[name].schema)
                     message = f"Argument '{name}' follows different validation rules."
                     _breaking(changes, path, message, before, after)
 
 
-def _only_loosens(before: Schema, after: Schema) -> bool:
-    """Whether every value that was accepted still is."""
-    for key in {**before, **after}:
-        if key not in before:
-            return False
-        if key in _LOWER_BOUNDS and (key not in after or after[key] < before[key]):
-            continue
-        if key in _UPPER_BOUNDS and (key not in after or after[key] > before[key]):
-            continue
-        if key == "enum" and key in after and set(before[key]) <= set(after[key]):
-            continue
+def _accepts_all(new: Schema, old: Schema) -> bool:
+    """Whether every value that `old` accepts is accepted by `new`. In doubt, the answer is no."""
+    if new == old:
+        return True
+    if "anyOf" in old:
+        shared = {key: value for key, value in old.items() if key != "anyOf"}
+        return all(_accepts_all(new, {**shared, **option}) for option in old["anyOf"])
+    if "anyOf" in new:
+        shared = {key: value for key, value in new.items() if key != "anyOf"}
+        return any(_accepts_all({**shared, **option}, old) for option in new["anyOf"])
+    # Not a constraint, but a different default changes calls that leave the argument out.
+    if old.get("default") != new.get("default"):
         return False
-    return True
+    return all(_keeps(key, new[key], old) for key in new if key != "default")
+
+
+def _keeps(key: str, limit: Any, old: Schema) -> bool:
+    """Whether one keyword of the new schema rules out nothing that the old schema accepts."""
+    if key == "type":
+        if "enum" in old:
+            return all(_has_type(value, limit) for value in old["enum"])
+        return old.get("type") == limit or (old.get("type"), limit) == ("integer", "number")
+    if key == "required":
+        return set(limit) <= set(old.get("required", []))
+    if key not in old:
+        return False
+    if key == "enum":
+        return all(value in limit for value in old["enum"])
+    if key in _LOWER_BOUNDS:
+        return bool(old[key] >= limit)
+    if key in _UPPER_BOUNDS:
+        return bool(old[key] <= limit)
+    if key == "items":
+        return _accepts_all(limit, old["items"])
+    if key == "properties":
+        return all(name in limit and _accepts_all(limit[name], old[key][name]) for name in old[key])
+    return bool(old[key] == limit)
+
+
+def _has_type(value: Any, name: str) -> bool:
+    if isinstance(value, bool) or value is None:
+        return name == ("null" if value is None else "boolean")
+    if name == "number":
+        return isinstance(value, int | float)
+    types: dict[str, type] = {"string": str, "integer": int, "array": list, "object": dict}
+    return name in types and isinstance(value, types[name])
 
 
 def _output_changes(old: Schema, new: Schema, path: str, changes: SchemaChanges) -> None:
