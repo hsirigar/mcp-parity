@@ -42,6 +42,14 @@ _OUTPUT_KEYWORDS = {
     *("items", "prefixItems", "anyOf", "oneOf", "allOf"),
 }
 _MOST_DIFFERENCES = 10
+# How OpenAPI documents write the media type of JSON, the clearest first. Spring uses `*/*`.
+_JSON_TYPES = (
+    r"application/json",
+    r"application/json\s*;.*",
+    r"[^/;]+/[^/;]+\+json\s*(;.*)?",
+    r"application/\*",
+    r"\*/\*",
+)
 _LEAKED_DEPENDENCY = (
     "If the server should supply this value, clients can now supply or forge it. FastMCP does not "
     "recognise FastAPI's Depends(): use Depends from fastmcp.dependencies for the tool. If the "
@@ -142,7 +150,12 @@ def _component(value: Schema, root: Schema) -> Schema:
 
 
 def _json_content(container: Schema) -> Any:
-    return container.get("content", {}).get("application/json", {}).get("schema")
+    content = container.get("content", {})
+    for pattern in _JSON_TYPES:
+        for name, media in content.items():
+            if re.fullmatch(pattern, name, re.IGNORECASE):
+                return media.get("schema")
+    return None
 
 
 def _tool_parameters(tool: Tool) -> dict[str, Parameter]:

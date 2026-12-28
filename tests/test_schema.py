@@ -520,6 +520,50 @@ def test_formats_of_openapi_generators(rest, mcp, same):
     assert len(found) == (0 if same else 2)
 
 
+def exchanging(content):
+    """An OpenAPI document with an operation that receives and returns the same."""
+    operation = {
+        "requestBody": {"content": content, "required": True},
+        "responses": {"200": {"content": content}},
+    }
+    return {"paths": {"/a/{id}": {"post": operation}}}
+
+
+def exchanged(openapi, kind):
+    """The differences from a tool that receives and returns a field `a` of this kind."""
+    output = {"type": "object", "properties": {"a": kind}, "required": ["a"]}
+    rest = {"method": "POST", "path": "/a/{id}"}
+    return codes(openapi, tool({"a": kind}, ["a"], output=output), rest=rest)
+
+
+@pytest.mark.parametrize(
+    ("media_type", "read"),
+    [
+        ("application/json; charset=utf-8", True),
+        ("Application/JSON", True),
+        ("application/hal+json", True),
+        ("application/vnd.api+json;version=1", True),
+        ("application/*", True),
+        ("*/*", True),
+        ("text/plain", False),
+        ("application/json-seq", False),
+        ("application/xml", False),
+    ],
+)
+def test_json_is_recognised_by_every_name_of_its_media_type(media_type, read):
+    openapi = exchanging({media_type: {"schema": OBJECT}})
+    different = [("argument_schema", "arguments.a"), ("output_schema", "output.a")]
+    assert (exchanged(openapi, INTEGER) == different) is read
+    assert (exchanged(openapi, STRING) == []) is read
+
+
+@pytest.mark.parametrize("media_type", ["application/json; v=1", "application/hal+json", "*/*"])
+def test_the_plain_name_of_json_is_preferred(media_type):
+    other = {"type": "object", "properties": {"a": INTEGER}, "required": ["a"]}
+    content = {media_type: {"schema": other}, "application/json": {"schema": OBJECT}}
+    assert exchanged(exchanging(content), STRING) == []
+
+
 def test_types_that_exclude_each_other_accept_nothing():
     assert same({"allOf": [STRING, INTEGER]}, False)
     assert same({"allOf": [{"enum": [1]}, {"enum": [True, 1]}]}, {"enum": [1]})

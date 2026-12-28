@@ -11,6 +11,13 @@ so when it does.
   report showed them. They were removed from the responses, but not from the finding about the difference. This
   affects the terminal, JSON and HTML reports of `check`. Recordings and `replay` were not affected.
 
+**Stricter**
+
+- The schema check reads JSON under every name that OpenAPI documents use for it, such as `*/*`,
+  `application/json; charset=utf-8` and `application/hal+json`. Before, it only knew `application/json`. With
+  any other name it passed without comparing the outputs, and reported the fields of a request body as
+  arguments that REST does not accept.
+
 ## 0.1.4 (2026-12-28)
 
 **Stricter**
