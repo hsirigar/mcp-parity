@@ -82,17 +82,15 @@ uv run toolparity check --config parity.yaml --base-url http://127.0.0.1:8002   
 
 ## Test your own application
 
-Install the toolkit from a checkout. It does not depend on FastAPI: it needs a REST API and an MCP server
-that speaks Streamable HTTP. The test suite runs it against FastMCP, which `app.mcp()` uses, and the
-official Python SDK. Error messages of the official TypeScript SDK are recognised too. Other servers may
-need a few `error_patterns`.
+Install ToolParity from [PyPI](https://pypi.org/project/toolparity/):
 
 ```bash
-uv tool install .        # or: pip install .
+uv tool install toolparity        # or: pip install toolparity
 ```
 
-> [!NOTE]
-> ToolParity is not on PyPI yet.
+It does not depend on FastAPI: it needs a REST API and an MCP server that speaks Streamable HTTP. The
+test suite runs it against FastMCP, which `app.mcp()` uses, and the official Python SDK. Error messages of
+the official TypeScript SDK are recognised too. Other servers may need a few `error_patterns`.
 
 Describe the endpoints and tools that should be equivalent:
 
