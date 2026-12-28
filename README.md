@@ -16,6 +16,11 @@ In [Memos](https://github.com/usememos/memos), an open-source note-taking applic
 accepts what the MCP tool next to it rejects, and saves a memo with a misspelled visibility as private.
 [More about that below.](#tried-on-a-real-application)
 
+![Terminal recording. REST answers "order 2001 not found", but ToolParity shows that the MCP tool returns the order of another company. The fixed app passes all 34 checks. A replay against a later release finds that a discount has disappeared.](https://raw.githubusercontent.com/hsirigar/toolparity/main/docs/demo.gif)
+
+The recording takes a minute and shows real output of the [demo applications](#the-demo-applications), one of
+which is [broken on purpose](https://github.com/hsirigar/toolparity/blob/main/demo/broken.py).
+
 ## Tried on a real application
 
 [Memos](https://github.com/usememos/memos) is a note-taking application, written in Go by other people, with
@@ -52,6 +57,14 @@ toolparity check --config examples/memos.yaml    # exit code 1
 
 ## What a report looks like
 
+`toolparity check --html report.html` writes this page for the broken demo
+([download the full file](https://github.com/hsirigar/toolparity/blob/main/docs/example-report.html)):
+
+![HTML report with a matrix of passed and failed checks for each tool](https://raw.githubusercontent.com/hsirigar/toolparity/main/docs/report.png)
+
+<details>
+<summary>The same result in the terminal, shortened</summary>
+
 ```text
  Mapping               Resp  Authn  Authz  Tenant  Valid  Error  Schema  Logic
  ──────────────────────────────────────────────────────────────────────────────
@@ -71,10 +84,7 @@ toolparity check --config examples/memos.yaml    # exit code 1
 ╰─────────────────────────────────────────────────────────── tenant_isolation ─╯
 ```
 
-That is real output, shortened, from the [intentionally broken demo](https://github.com/hsirigar/toolparity/blob/main/demo/broken.py). The same run as an
-HTML report ([download the full file](https://github.com/hsirigar/toolparity/blob/main/docs/example-report.html)):
-
-![HTML report with a matrix of passed and failed checks for each tool](https://raw.githubusercontent.com/hsirigar/toolparity/main/docs/report.png)
+</details>
 
 ## What it checks
 
@@ -336,6 +346,8 @@ the demo:
 docker build -t toolparity .
 docker run --rm --entrypoint scripts/demo.sh toolparity
 ```
+
+To record the demo at the top again, run `scripts/record_demo.py`, which explains how.
 
 ### Contributing
 
