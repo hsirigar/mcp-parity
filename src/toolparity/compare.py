@@ -6,6 +6,7 @@ import re
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 from toolparity.config import Normalize
@@ -271,15 +272,15 @@ def _is_number(value: Any) -> bool:
 
 def _equal(left: Any, right: Any, tolerance: float) -> bool:
     if _is_number(left) and _is_number(right):
-        # Python compares integers and floats exactly. Converting to float first would make
-        # neighbouring 64-bit ids equal.
+        # Python compares integers and floats exactly. Converting an integer to a float would make
+        # neighbouring 64-bit ids equal, with or without a tolerance.
         if left == right or not tolerance:
             return bool(left == right)
-        if isinstance(left, int) and isinstance(right, int):
-            return abs(left - right) <= tolerance
-        try:
+        if isinstance(left, float) and isinstance(right, float):
             return math.isclose(left, right, rel_tol=0, abs_tol=tolerance)
-        except OverflowError:  # An integer too large for a float.
+        try:
+            return abs(Fraction(left) - Fraction(right)) <= tolerance
+        except (OverflowError, ValueError):  # Infinity or NaN.
             return False
     # `True == 1` in Python, but not in JSON.
     return type(left) is type(right) and bool(left == right)

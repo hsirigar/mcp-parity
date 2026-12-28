@@ -63,6 +63,27 @@ def test_large_integers_are_compared_exactly():
     assert paths(1234567890123456789, 1234567890123456788, float_tolerance=1) == []
 
 
+@pytest.mark.parametrize(
+    ("whole", "other", "tolerance", "equal"),
+    [
+        (2**53 + 1, float(2**53), 0.01, False),  # float(2**53 + 1) is 2**53.
+        (2**63 - 1, float(2**63), 0.5, False),
+        (2**63 - 1, float(2**63), 1, True),
+        (10**400, 1.5, 0.01, False),
+        (100, 100.004, 0.01, True),
+        (100, 100.02, 0.01, False),
+        (3, float("inf"), 0.01, False),
+        (3, float("nan"), 0.01, False),
+    ],
+)
+def test_a_tolerance_does_not_make_large_ids_equal(whole, other, tolerance, equal):
+    expected = [] if equal else ["$.v"]
+    for left, right in ((whole, other), (other, whole), (-whole, -other)):
+        assert paths({"v": left}, {"v": right}, float_tolerance=tolerance) == expected
+    rows = [{"v": whole}, {"v": 0}], [{"v": 0}, {"v": other}]
+    assert (paths(*rows, float_tolerance=tolerance, ignore_order=True) == []) == equal
+
+
 def test_ignore_order_pairs_items_by_what_is_compared():
     left = [{"at": 5, "id": 1}, {"at": 1, "id": 2}]
     right = [{"at": 1, "id": 1}, {"at": 2, "id": 2}]
