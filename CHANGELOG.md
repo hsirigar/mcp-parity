@@ -18,6 +18,12 @@ so when it does.
   any other name it passed without comparing the outputs, and reported the fields of a request body as
   arguments that REST does not accept.
 
+**Fixed**
+
+- The schema check understands a request body that can be null, such as `body: Order | None` in FastAPI. It
+  reported every field of it as an argument that REST does not accept. No field of such a body has to be
+  required by the tool, which can also accept null for a field that the body itself requires.
+
 ## 0.1.4 (2026-12-28)
 
 **Stricter**

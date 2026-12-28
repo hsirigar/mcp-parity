@@ -3,7 +3,7 @@
 import re
 from collections import deque
 from collections.abc import Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from mcp_types import Tool
@@ -61,6 +61,8 @@ _LEAKED_DEPENDENCY = (
 class Parameter:
     schema: Node
     required: bool
+    # Whether only a body that can be left out requires it. A tool can then say null instead.
+    in_optional_body: bool = False
 
 
 @dataclass
@@ -127,9 +129,15 @@ def _rest_parameters(
         required = request_body.get("required", False)
         parameters[endpoint.body_arg] = Parameter(body, required)
     else:
+        unless_null = _unless_null(body)
+        optional, body = unless_null is not None, unless_null or body
         for name, schema in _fields(body).items():
-            required = name in body.content["required"]
-            parameters[mcp_names.get(name, name)] = Parameter(schema, required)
+            needed = name in body.content["required"]
+            parameters[mcp_names.get(name, name)] = Parameter(
+                schema,
+                required=needed and not optional,
+                in_optional_body=needed and optional and not _allows_null(schema),
+            )
     return parameters
 
 
@@ -208,9 +216,10 @@ def _rename(schema: Node, names: dict[str, str]) -> Node:
 
 def _without_implied_fields(parameters: dict[str, Parameter]) -> dict[str, Parameter]:
     return {
-        name: Parameter(
-            transform(item.schema, _without_implied),
-            item.required and not _has_one_value(item.schema),
+        name: replace(
+            item,
+            schema=transform(item.schema, _without_implied),
+            required=item.required and not _has_one_value(item.schema),
         )
         for name, item in parameters.items()
     }
@@ -237,6 +246,12 @@ def _compare_inputs(
     rest: dict[str, Parameter], mcp: dict[str, Parameter], mapping: Mapping
 ) -> list[Finding]:
     findings: list[Finding] = []
+    mcp = {
+        name: replace(item, schema=_unless_null(item.schema) or item.schema)
+        if name in rest and rest[name].in_optional_body
+        else item
+        for name, item in mcp.items()
+    }
     groups = Groups(*(item.schema for item in [*rest.values(), *mcp.values()]))
 
     def add(code: str, name: str, message: str, left: Any, right: Any, hint: str | None = None):  # type: ignore[no-untyped-def]

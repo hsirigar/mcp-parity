@@ -115,7 +115,6 @@ mappings:
   - name: report
     rest: {method: POST, path: /reports}
     mcp: {tool: report}
-    check_schema: false
     cases:
       - {name: without a body, expect: {body: {about: everything}}}
       - {name: with a body, args: {product: tea, units: 1}, expect: {body: {about: tea}}}
@@ -173,6 +172,7 @@ def test_a_body_whose_fields_are_all_optional(extra):
 
 
 def test_an_optional_body_is_left_out(extra):
+    assert extra["report::tool schema matches OpenAPI"].findings == []
     assert extra["report::without a body"].findings == []
     assert extra["report::with a body"].findings == []
 

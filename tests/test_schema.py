@@ -564,6 +564,37 @@ def test_the_plain_name_of_json_is_preferred(media_type):
     assert exchanged(exchanging(content), STRING) == []
 
 
+def test_the_fields_of_an_optional_body():
+    order = {
+        "type": "object",
+        "properties": {"sku": STRING, "note": OPTIONAL, "units": {**INTEGER, "default": 1}},
+        "required": ["sku", "note"],
+    }
+    units = {**INTEGER, "default": 1}
+
+    def found(body, required=(), **fields):
+        operation = {"requestBody": {"content": {"application/json": {"schema": body}}}}
+        subject = tool({"sku": STRING, "note": OPTIONAL, "units": units} | fields, required)
+        rest = {"method": "POST", "path": "/a/{id}"}
+        return codes({"paths": {"/a/{id}": {"post": operation}}}, subject, rest=rest)
+
+    for body in ({"anyOf": [order, NULL]}, {**order, "nullable": True}):
+        # Without the body no field is needed. A tool says that with null or by not requiring it.
+        assert found(body) == found(body, sku=OPTIONAL) == []
+        assert found(body, ["sku"]) == [("required", "arguments.sku")]
+        assert found(body, sku=INTEGER) == [("argument_schema", "arguments.sku")]
+        # Null means something else for a field that allows it, or that has a default.
+        assert found(body, note=STRING) == [("argument_schema", "arguments.note")]
+        nullable = {"anyOf": [INTEGER, NULL]}
+        assert found(body, units=nullable) == [("argument_schema", "arguments.units")]
+    # Many documents do not say that a body is required, so only a body that can be null counts.
+    assert found(order, ["sku", "note"]) == []
+    assert found(order, ["note"], sku=OPTIONAL) == [
+        ("required", "arguments.sku"),
+        ("argument_schema", "arguments.sku"),
+    ]
+
+
 def test_types_that_exclude_each_other_accept_nothing():
     assert same({"allOf": [STRING, INTEGER]}, False)
     assert same({"allOf": [{"enum": [1]}, {"enum": [True, 1]}]}, {"enum": [1]})

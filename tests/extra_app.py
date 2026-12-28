@@ -63,7 +63,11 @@ def report(body: QuoteRequest | None = None) -> dict[str, str]:
 
 
 @mcp.tool(name="report")
-def report_tool(product: str | None = None, units: int = 1) -> dict[str, str]:
+def report_tool(
+    product: str | None = None,
+    units: Annotated[int, Field(ge=1)] | None = None,
+    note: str | None = None,
+) -> dict[str, str]:
     return {"about": product or "everything"}
 
 
