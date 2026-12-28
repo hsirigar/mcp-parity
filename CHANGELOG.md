@@ -16,6 +16,8 @@ so when it does.
   about the body. In the JSON report, `expected` has a `body` only if the case has one.
 - A case whose REST path argument is `.` or `..` is an error. HTTP clients resolve these, so
   `/orders/{order_id}` with `..` called another endpoint.
+- A case with two arguments that get the same name in the REST request is an error. If `arg_names` maps
+  `order_id` to `id`, and the case has an argument `id` as well, only one of the two values was sent.
 - One header written twice in the same block, such as `X-Key` and `x-key` in `headers`, is an error.
 
 **Fixed**

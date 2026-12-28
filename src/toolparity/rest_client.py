@@ -97,18 +97,15 @@ def build_request(
     query: dict[str, Any] = {}
     fields: dict[str, Any] = {}
     body: Any = None
-    for arg, value in args.items():
-        name = endpoint.arg_names.get(arg, arg)
-        if name in endpoint.path_params:
-            continue
-        if arg == endpoint.body_arg:
+    for part, name, value in endpoint.place(args):
+        if part == "body":
             body = value
-        elif endpoint.has_body and arg not in endpoint.query_args:
+        elif part == "field":
             fields[name] = value
-        elif isinstance(value, list):
-            query[name] = [_query_value(item) for item in value]  # One parameter per item.
-        elif value is not None:
-            query[name] = _query_value(value)
+        elif part == "query":
+            # A list becomes one parameter per item.
+            items = isinstance(value, list)
+            query[name] = [_query_value(i) for i in value] if items else _query_value(value)
     if not endpoint.body_arg and (fields or (endpoint.has_body and body_required)):
         # A required body whose fields are all optional still has to be an object. An optional one
         # must stay away: an empty object can lack fields that are required once there is a body.

@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections.abc import Iterator
 from collections.abc import Mapping as MappingABC
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
@@ -203,9 +204,22 @@ class RestEndpoint(StrictModel):
     def path_params(self) -> list[str]:
         return _PLACEHOLDER.findall(self.path)
 
+    def place(self, args: dict[str, Any]) -> Iterator[tuple[str, str, Any]]:
+        """The part of the request that each argument goes into, its name there, and its value."""
+        for arg, value in args.items():
+            name = self.arg_names.get(arg, arg)
+            if name in self.path_params:
+                yield "path", name, value
+            elif arg == self.body_arg:
+                yield "body", name, value
+            elif self.has_body and arg not in self.query_args:
+                yield "field", name, value
+            elif value is not None:  # A query string cannot contain null.
+                yield "query", name, value
+
     def fill_path(self, args: dict[str, Any]) -> str:
         """The path with the arguments in place of its parameters."""
-        values = {self.arg_names.get(arg, arg): value for arg, value in args.items()}
+        values = {name: value for part, name, value in self.place(args) if part == "path"}
         return _PLACEHOLDER.sub(lambda name: quote(as_text(values[name[1]]), safe=""), self.path)
 
     @property
@@ -308,6 +322,12 @@ class Mapping(StrictModel):
             if missing := set(self.rest.path_params) - sent:
                 raise ValueError(
                     f"case '{case.name}' has no argument for path parameter(s) {sorted(missing)}"
+                )
+            places = [(part, name) for part, name, _ in self.rest.place(case.for_rest)]
+            if clashes := {name for part, name in places if places.count((part, name)) > 1}:
+                raise ValueError(
+                    f"case '{case.name}' has more than one argument that is called "
+                    f"{sorted(clashes)} in the REST request, so only one of them would be sent"
                 )
             filled = set(self.rest.fill_path(case.for_rest).split("/"))
             if (filled - set(self.rest.path.split("/"))) & {".", ".."}:

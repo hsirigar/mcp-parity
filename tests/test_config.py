@@ -6,6 +6,7 @@ import yaml
 from tests.conftest import CONTRACT
 from toolparity.config import Identity, load_config
 from toolparity.errors import ConfigError
+from toolparity.rest_client import build_request
 
 
 def write(tmp_path, *, case=None, **top):
@@ -228,3 +229,34 @@ def test_an_argument_cannot_lead_to_another_endpoint(tmp_path):
     # These are sent as they are, because the slash is encoded.
     for path, value in (("/a/{id}", "../b"), ("/a/{id}", "..."), ("/a/{id}.json", "..")):
         assert load(path, value)
+
+
+@pytest.mark.parametrize(
+    ("rest", "args", "clash"),
+    [
+        ({"path": "/a/{id}"}, {"key": 999, "id": 9}, True),
+        ({"path": "/a"}, {"key": 999, "id": 9}, True),
+        ({"path": "/a", "method": "POST"}, {"key": 999, "id": 9}, True),
+        ({"path": "/a", "method": "POST", "query_args": ["key", "id"]}, {"key": 1, "id": 1}, True),
+        # Nothing is lost here: one is in the query and one in the body, or one is not sent.
+        ({"path": "/a", "method": "POST", "query_args": ["key"]}, {"key": 999, "id": 9}, False),
+        ({"path": "/a"}, {"key": None, "id": 9}, False),
+        ({"path": "/a", "arg_names": {"key": "id", "id": "key"}}, {"key": 999, "id": 9}, False),
+    ],
+)
+def test_two_arguments_cannot_have_the_same_rest_name(tmp_path, rest, args, clash):
+    mapping = {
+        "name": "m",
+        "rest": {"arg_names": {"key": "id"}} | rest,
+        "mcp": {"tool": "t"},
+        "cases": [{"name": "c", "args": args}],
+    }
+    path = write(tmp_path, mappings=[mapping])
+    if clash:
+        with pytest.raises(ConfigError, match=r"'c' has more than one argument .*\['id'\]"):
+            load_config(path)
+    else:
+        loaded = load_config(path).mappings[0]
+        path, query, body = build_request(loaded.rest, loaded.cases[0].for_rest)
+        sent = [*query.values(), *(body or {}).values()]
+        assert sorted(sent) == sorted(value for value in args.values() if value is not None)
