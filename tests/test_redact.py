@@ -49,6 +49,17 @@ def test_an_interface_specific_header_does_not_hide_the_other_one():
     assert Redactor(config).scrub(["rest-secret", "mcp-secret"]) == [REDACTED, REDACTED]
 
 
+def test_a_header_that_is_replaced_is_still_a_credential():
+    config = load_config(CONTRACT, environ={})
+    config.identities["key"] = Identity(
+        bearer_token="secret-1",
+        headers={"authorization": "Bearer secret-2"},
+        rest_headers={"Authorization": "Bearer secret-3"},
+        mcp_headers={"AUTHORIZATION": "Bearer secret-4"},
+    )
+    assert "secret" not in Redactor(config).scrub("secret-1 secret-2 secret-3 secret-4")
+
+
 def test_unknown_credentials_are_recognised_by_field_name_or_format():
     value = {
         "access_token": "x",

@@ -14,9 +14,13 @@ so when it does.
   before, so an earlier `must_not_contain`, for example, was silently dropped.
 - `expect: { body: null }` means that both responses must be empty. It was treated as if nothing had been said
   about the body. In the JSON report, `expected` has a `body` only if the case has one.
+- One header written twice in the same block, such as `X-Key` and `x-key` in `headers`, is an error.
 
 **Fixed**
 
+- An identity with a `bearer_token` and a header called `authorization` in lower case sent both, so a server
+  could use the wrong one and a case could run as another user. Header names are now the same in upper and lower
+  case. A header in `rest_headers` or `mcp_headers` replaces one in `headers`, and that replaces the token.
 - `rename_mcp_fields` no longer overwrites a value. If a tool returns both `order_id` and `id`, renaming
   `order_id` to `id` kept only the last of them, which could hide a wrong value. Such fields now keep their own
   names, so both are compared, and the report says why. The declared schema is treated the same way.

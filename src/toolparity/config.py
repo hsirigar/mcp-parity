@@ -132,15 +132,29 @@ class Identity(StrictModel):
     # Names of headers that hold no credential, such as a tenant. All others are redacted.
     public_headers: list[str] = Field(default_factory=list)
 
-    def _common(self) -> dict[str, str]:
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        for headers in (self.headers, self.rest_headers, self.mcp_headers):
+            if len({name.lower() for name in headers}) < len(headers):
+                # Without the name. After a forgotten colon it can contain a credential.
+                raise ValueError("a header is set twice, because upper and lower case are the same")
+        return self
+
+    def _merged(self, own: dict[str, str]) -> dict[str, str]:
+        """Each header once, whatever its case. A server that gets two may use either of them."""
         bearer = {"Authorization": f"Bearer {self.bearer_token}"} if self.bearer_token else {}
-        return bearer | self.headers
+        merged = {
+            name.lower(): (name, value)
+            for headers in (bearer, self.headers, own)
+            for name, value in headers.items()
+        }
+        return dict(merged.values())
 
     def for_rest(self) -> dict[str, str]:
-        return self._common() | self.rest_headers
+        return self._merged(self.rest_headers)
 
     def for_mcp(self) -> dict[str, str]:
-        return self._common() | self.mcp_headers
+        return self._merged(self.mcp_headers)
 
 
 class ErrorPattern(StrictModel):

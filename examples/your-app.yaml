@@ -18,7 +18,8 @@ identities:
   viewer:
     headers: { X-API-Key: "${VIEWER_KEY}", X-Tenant: acme }
     public_headers: [X-Tenant]
-  # rest_headers and mcp_headers apply to one interface only.
+  # rest_headers and mcp_headers apply to one interface only. They replace a header of the same name
+  # in `headers`, which replaces the bearer_token if it is called Authorization.
 
 discovery_identity: admin # reads the OpenAPI document and the tool list
 

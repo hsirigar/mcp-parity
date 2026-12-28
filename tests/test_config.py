@@ -4,7 +4,7 @@ import pytest
 import yaml
 
 from tests.conftest import CONTRACT
-from toolparity.config import load_config
+from toolparity.config import Identity, load_config
 from toolparity.errors import ConfigError
 
 
@@ -148,6 +148,25 @@ def test_an_invalid_address_is_not_quoted(tmp_path, address):
         with pytest.raises(ConfigError, match="percent-encoded") as caught:
             load_config(path)
         assert "SECRET" not in str(caught.value)
+
+
+def test_a_header_is_sent_once_whatever_its_case():
+    identity = Identity(
+        bearer_token="alice",
+        headers={"authorization": "Bearer bob", "X-Tenant": "acme"},
+        rest_headers={"AUTHORIZATION": "Bearer carol", "x-tenant": "globex"},
+    )
+    assert identity.for_rest() == {"AUTHORIZATION": "Bearer carol", "x-tenant": "globex"}
+    assert identity.for_mcp() == {"authorization": "Bearer bob", "X-Tenant": "acme"}
+    assert Identity(bearer_token="alice").for_mcp() == {"Authorization": "Bearer alice"}
+
+
+@pytest.mark.parametrize("where", ["headers", "rest_headers", "mcp_headers"])
+def test_one_header_with_two_values_is_an_error(tmp_path, where):
+    headers = {"X-Key sk-SECRET-1": "a", "x-key sk-secret-1": "b"}
+    with pytest.raises(ConfigError, match="a header is set twice") as caught:
+        load_config(write(tmp_path, identities={"a": {where: headers}}))
+    assert "secret" not in str(caught.value).lower()
 
 
 @pytest.mark.parametrize(

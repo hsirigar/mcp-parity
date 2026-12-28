@@ -35,7 +35,9 @@ class Redactor:
             if identity.bearer_token:
                 secrets.add(identity.bearer_token.strip())
             public = _ORDINARY_HEADERS | {name.lower() for name in identity.public_headers}
-            for name, value in [*identity.for_rest().items(), *identity.for_mcp().items()]:
+            sent = [*identity.for_rest().items(), *identity.for_mcp().items()]
+            # A header that another one replaces is not sent, but is still a credential.
+            for name, value in [*sent, *identity.headers.items()]:
                 if name.lower() in public:
                     continue
                 # The whole value, and the credential after a scheme such as "Bearer".
