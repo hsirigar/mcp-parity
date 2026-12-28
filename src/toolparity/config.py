@@ -214,10 +214,11 @@ class Case(StrictModel):
     def _check(self) -> Self:
         if self.dimension in (Dimension.SCHEMA, Dimension.REGRESSION):
             raise ValueError(f"'{self.dimension}' checks are generated, not written as cases")
-        if "expect" not in self.model_fields_set and self.dimension in SECURITY_DIMENSIONS:
+        stated = "outcome" in self.expect.model_fields_set
+        if self.dimension in SECURITY_DIMENSIONS and not stated:
             raise ValueError(
-                f"a '{self.dimension}' case needs 'expect.outcome': "
-                "REST and MCP can agree on the wrong decision"
+                f"'{self.name}' is a case about {self.dimension}, so it needs 'expect.outcome', "
+                "such as success or not_found: REST and MCP can agree on the wrong decision"
             )
         try:
             json.dumps([self.for_rest, self.for_mcp], allow_nan=False)

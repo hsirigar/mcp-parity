@@ -67,7 +67,7 @@ mappings:
         dimension: tenant_isolation
         as: globex_admin
         args: { order_id: 2001 }
-        expect: { body: { id: 2001, tenant_id: globex } }
+        expect: { outcome: success, body: { id: 2001, tenant_id: globex } }
       - name: unknown order
         dimension: error
         as: acme_admin
@@ -154,7 +154,7 @@ mappings:
         dimension: tenant_isolation
         as: globex_admin
         args: { sku: WIDGET-1 }
-        expect: { body: { on_hand: 900 } }
+        expect: { outcome: success, body: { on_hand: 900 } }
       - name: unknown sku
         dimension: error
         as: acme_admin

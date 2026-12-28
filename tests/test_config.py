@@ -35,8 +35,12 @@ def test_the_example_contract_is_valid():
 
 @pytest.mark.parametrize("dimension", ["authentication", "authorization", "tenant_isolation"])
 def test_security_cases_must_state_the_correct_decision(tmp_path, dimension):
-    with pytest.raises(ConfigError, match="can agree on the wrong decision"):
-        load_config(write(tmp_path, case={"dimension": dimension}))
+    for expect in (None, {}, {"body": {"id": 1}}, {"must_not_contain": ["globex"]}):
+        case = {"dimension": dimension} | ({} if expect is None else {"expect": expect})
+        with pytest.raises(ConfigError, match=r"'c' is a case about .*agree on the wrong decision"):
+            load_config(write(tmp_path, case=case))
+        stated = case | {"expect": (expect or {}) | {"outcome": "success"}}
+        assert load_config(write(tmp_path, case=stated)).mappings[0].cases[0].expect.outcome
 
 
 @pytest.mark.parametrize(

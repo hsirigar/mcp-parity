@@ -167,8 +167,9 @@ fields, response envelopes, ignored fields, tolerances, and custom error pattern
 A case without body fields sends an empty object if the OpenAPI document says that the body is required, and
 no body otherwise. With `body_arg`, one argument is the whole body, so a case can send exactly what it wants.
 
-A case without `expect` means that both interfaces must succeed and agree. Two rejections, for example of
-an expired token, are a failure unless the case declares them with `expect.outcome`.
+A case without `expect.outcome` means that both interfaces must succeed and agree. Two rejections, for example
+of an expired token, are a failure unless the case declares them. Cases about authentication, authorization or
+tenant isolation must always state the outcome.
 
 For a write, let each interface use its own record. Otherwise the second call finds what the first one
 left behind:

@@ -3,6 +3,14 @@
 Notable changes to ToolParity. Before 1.0, a minor or patch release can make a check stricter. This file says
 so when it does.
 
+## Unreleased
+
+**Stricter**
+
+- Every case about authentication, authorization or tenant isolation must state `expect.outcome`. With an
+  `expect` that lacked it, such as `expect: {}`, the case silently expected success. ToolParity now stops with
+  exit code 2 and names the case. Add `outcome: success` if that is what you meant.
+
 ## 0.1.3 (2026-12-28)
 
 **Fixed**

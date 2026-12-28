@@ -47,7 +47,7 @@ mappings:
         dimension: authorization
         as: alice
         args: { memo: bob-private }
-        expect: { body: { content: Only for Bob } }
+        expect: { outcome: success, body: { content: Only for Bob } }
       - name: unknown memo
         dimension: error
         as: bob
@@ -72,12 +72,12 @@ mappings:
         dimension: tenant_isolation
         as: bob
         args: { orderBy: name }
-        expect: { must_not_contain: [Only for Alice] }
+        expect: { outcome: success, must_not_contain: [Only for Alice] }
       - name: an administrator does not see private memos of others in a list
         dimension: tenant_isolation
         as: alice
         args: { orderBy: name }
-        expect: { must_not_contain: [Only for Bob] }
+        expect: { outcome: success, must_not_contain: [Only for Bob] }
       - name: two per page
         as: bob
         args: { pageSize: 2, orderBy: name }
