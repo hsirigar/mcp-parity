@@ -3,7 +3,7 @@
 Notable changes to ToolParity. Before 1.0, a minor or patch release can make a check stricter. This file says
 so when it does.
 
-## Unreleased
+## 0.1.4 (2026-12-28)
 
 **Stricter**
 
