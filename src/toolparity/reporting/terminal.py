@@ -133,7 +133,8 @@ def _clip(text: str) -> str:
 
 def _summary(report: Report) -> Text:
     summary = report.summary
-    text = Text(f"\n{summary.total} checks: ", style="bold")
+    noun = "check" if summary.total == 1 else "checks"
+    text = Text(f"\n{summary.total} {noun}: ", style="bold")
     text.append(f"{summary.passed} passed", style="green")
     text.append(f", {summary.failed} failed", style="bold red" if summary.failed else "dim")
     if summary.errors:

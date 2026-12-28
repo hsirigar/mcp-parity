@@ -75,7 +75,7 @@ def test_junit_report(broken_url, tmp_path):
 def test_only_runs_the_selected_checks(broken_url):
     arguments = ("check", "--config", CONTRACT, "--base-url", broken_url, "--only")
     one = run(*arguments, "get_order::unknown order")
-    assert (one.returncode, "1 checks: 1 passed" in one.stdout) == (0, True)
+    assert (one.returncode, "1 check: 1 passed" in one.stdout) == (0, True)
     two = run(*arguments, "get_order::unknown order", "-k", "check_inventory::tool schema")
     assert "2 checks: 2 passed" in two.stdout
     none = run(*arguments, "nothing like this")
