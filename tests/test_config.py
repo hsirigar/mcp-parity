@@ -148,3 +148,46 @@ def test_an_invalid_address_is_not_quoted(tmp_path, address):
         with pytest.raises(ConfigError, match="percent-encoded") as caught:
             load_config(path)
         assert "SECRET" not in str(caught.value)
+
+
+@pytest.mark.parametrize(
+    ("repeated", "message"),
+    [
+        # PyYAML keeps the last value, so the first one would silently not apply.
+        ("must_not_contain: [globex]\n          must_not_contain: []", "line 13: "),
+        ("outcome: not_found\n          'outcome': success", "line 13: "),
+        # A key can be a credential if its colon is missing or in the wrong place.
+        ("body: {sk-SECRET-123: 1, sk-SECRET-123: 2}", "line 12: "),
+    ],
+)
+def test_a_key_that_is_written_twice_is_an_error(tmp_path, repeated, message):
+    path = tmp_path / "parity.yaml"
+    path.write_text(CASE.format(repeated))
+    with pytest.raises(ConfigError) as caught:
+        load_config(path, environ={})
+    assert str(caught.value).endswith(f"{message}this key is already used in line 12")
+    assert "SECRET" not in str(caught.value)
+
+
+def test_a_mapping_can_still_override_what_it_merges(tmp_path):
+    path = tmp_path / "parity.yaml"
+    # The inner anchor is merged before PyYAML reads the mapping that defines it.
+    expect = "body: {a: &a {x: 1, y: 1}, b: {c: &b {<<: *a, x: 2}}, d: {<<: *b, y: 3}}"
+    path.write_text(CASE.format(expect))
+    body = load_config(path, environ={}).mappings[0].cases[0].expect.body
+    assert body == {"a": {"x": 1, "y": 1}, "b": {"c": {"x": 2, "y": 1}}, "d": {"x": 2, "y": 3}}
+
+
+CASE = """version: 1
+name: t
+target: {{base_url: "http://localhost:1"}}
+mappings:
+  - name: m
+    rest: {{path: /a}}
+    mcp: {{tool: t}}
+    cases:
+      - name: c
+        args: {{}}
+        expect:
+          {}
+"""

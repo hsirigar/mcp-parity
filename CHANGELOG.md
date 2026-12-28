@@ -10,6 +10,8 @@ so when it does.
 - Every case about authentication, authorization or tenant isolation must state `expect.outcome`. With an
   `expect` that lacked it, such as `expect: {}`, the case silently expected success. ToolParity now stops with
   exit code 2 and names the case. Add `outcome: success` if that is what you meant.
+- A key that is written twice in the same place of the configuration is an error. Only the last one was used
+  before, so an earlier `must_not_contain`, for example, was silently dropped.
 
 ## 0.1.3 (2026-12-28)
 

@@ -70,6 +70,26 @@ _Loader.yaml_implicit_resolvers = {
 }
 
 
+class _ConfigLoader(_Loader):
+    """Rejects a key that is written twice. YAML forbids that, but PyYAML keeps the last value."""
+
+    def compose_mapping_node(self, anchor: Any) -> yaml.MappingNode:
+        # Later, `<<` has added the keys that a mapping may override.
+        node: yaml.MappingNode = super().compose_mapping_node(anchor)
+        first_lines: dict[Any, int] = {}
+        for key_node, _ in node.value:
+            if not isinstance(key_node, yaml.ScalarNode):
+                continue
+            merges = key_node.tag == "tag:yaml.org,2002:merge"
+            key = key_node.tag if merges else self.construct_object(key_node)
+            if key in first_lines:
+                # The key itself is not shown. After a forgotten colon it can be a credential.
+                problem = f"this key is already used in line {first_lines[key]}"
+                raise yaml.constructor.ConstructorError(None, None, problem, key_node.start_mark)
+            first_lines[key] = key_node.start_mark.line + 1
+        return node
+
+
 HttpUrl = Annotated[str, AfterValidator(_http_url)]
 Regex = Annotated[str, AfterValidator(_regex)]
 
@@ -315,9 +335,10 @@ def _expand(value: Any, environ: MappingABC[str, str]) -> Any:
     return _ENV.sub(replace, value)
 
 
-def parse_yaml(text: str) -> Any:
+def parse_yaml(text: str, *, repeated_keys: bool = True) -> Any:
+    loader = _Loader if repeated_keys else _ConfigLoader
     try:
-        return yaml.load(text, Loader=_Loader)  # noqa: S506 (it is a SafeLoader)
+        return yaml.load(text, Loader=loader)  # noqa: S506 (both are a SafeLoader)
     except (yaml.YAMLError, ValueError) as exc:  # PyYAML lets some ValueErrors through.
         raise ValueError(_yaml_problem(exc)) from None
 
@@ -361,7 +382,7 @@ def load_config(
     except UnicodeDecodeError:
         raise ConfigError(f"{path} is not valid YAML: it is not UTF-8 text") from None
     try:
-        raw = parse_yaml(text)
+        raw = parse_yaml(text, repeated_keys=False)
     except ValueError as exc:
         raise ConfigError(f"{path} is not valid YAML: {exc}") from None
     if not isinstance(raw, dict):
