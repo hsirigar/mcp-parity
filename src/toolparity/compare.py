@@ -10,7 +10,7 @@ from typing import Any
 
 from toolparity.config import Normalize
 
-_INDEX = re.compile(r"\[\d+\]")
+_INDEX = re.compile(r"\[\d*\]")
 # Names of fields that usually identify a row, such as `id`, `order_id`, and `orderId`.
 _IDENTIFIER = re.compile(r"(?i:(^|[-_])(id|uuid|key)$)|[a-z](Id|ID|Uuid|UUID|Key)$")
 # A value that this many pairs of rows have in common says little about which rows belong together.

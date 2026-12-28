@@ -340,6 +340,13 @@ def test_renamed_and_ignored_output_fields():
     assert codes(openapi, subject) != []
     assert codes(openapi, subject, normalize={"rename_mcp_fields": {"b": "a"}}) == []
     assert codes(openapi, subject, normalize={"ignore_fields": ["a", "b"]}) == []
+    # A path leads through lists without mentioning them, as it does for responses.
+    texts, numbers = (
+        {"properties": {"rows": listed({"properties": {"a": kind}})}} for kind in (STRING, INTEGER)
+    )
+    openapi, subject = rest_with(output=texts), tool({}, output=numbers)
+    assert codes(openapi, subject) == [("output_schema", "output.rows[].a")]
+    assert codes(openapi, subject, normalize={"ignore_fields": ["rows.a"]}) == []
 
 
 def test_parts_of_all_of_that_forbid_other_fields_are_not_merged():
