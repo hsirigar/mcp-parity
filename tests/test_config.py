@@ -1,3 +1,5 @@
+import json
+
 import pytest
 import yaml
 
@@ -121,3 +123,24 @@ def test_mapping_normalization_extends_the_global_settings(tmp_path):
     merged = config.normalize_for(config.mappings[0])
     assert merged.ignore_fields == ["a", "b"]
     assert merged.ignore_order is True
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://user:SECRET/1@host/mcp",
+        "http://user:SECRET@[host/mcp",
+        "http://user:SECRET\u2100@host/mcp",
+        "http://user:SECRET@/mcp",
+    ],
+)
+def test_an_invalid_address_is_not_quoted(tmp_path, address):
+    for name in ("base_url", "mcp_url", "openapi_url"):
+        target = {"base_url": "http://host"} | {name: address}
+        path = tmp_path / "parity.yaml"
+        mapping = {"name": "m", "rest": {"path": "/a"}, "mcp": {"tool": "t"}}
+        config = {"version": 1, "name": "t", "target": target, "mappings": [mapping]}
+        path.write_text(json.dumps(config))
+        with pytest.raises(ConfigError, match="percent-encoded") as caught:
+            load_config(path)
+        assert "SECRET" not in str(caught.value)

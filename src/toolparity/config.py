@@ -35,9 +35,16 @@ _PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
 
 
 def _http_url(value: str) -> str:
-    parts = urlsplit(value)
-    if parts.scheme not in ("http", "https") or not parts.netloc:
-        raise ValueError("must be an absolute http:// or https:// URL")
+    try:
+        parts = urlsplit(value)
+        valid = parts.scheme in ("http", "https") and bool(parts.hostname) and parts.port != 0
+    except ValueError:  # The original message can quote a password.
+        valid = False
+    if not valid:
+        raise ValueError(
+            "must be an absolute http:// or https:// URL, in which special characters of a user "
+            "name or password are percent-encoded"
+        )
     return value
 
 
@@ -307,6 +314,13 @@ def _expand(value: Any, environ: MappingABC[str, str]) -> Any:
     return _ENV.sub(replace, value)
 
 
+def parse_yaml(text: str) -> Any:
+    try:
+        return yaml.load(text, Loader=_Loader)  # noqa: S506 (it is a SafeLoader)
+    except (yaml.YAMLError, ValueError) as exc:  # PyYAML lets some ValueErrors through.
+        raise ValueError(_yaml_problem(exc)) from None
+
+
 def _yaml_problem(exc: Exception) -> str:
     """Describe a YAML error without quoting the file, which can contain credentials.
 
@@ -340,12 +354,15 @@ def load_config(
     environ: MappingABC[str, str] | None = None,
 ) -> ParityConfig:
     try:
-        # _Loader is a SafeLoader.
-        raw = yaml.load(path.read_text(encoding="utf-8"), Loader=_Loader)  # noqa: S506
+        text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ConfigError(f"cannot read {path}: {exc.strerror}") from exc
-    except (yaml.YAMLError, ValueError) as exc:  # PyYAML lets some ValueErrors through.
-        raise ConfigError(f"{path} is not valid YAML: {_yaml_problem(exc)}") from None
+    except UnicodeDecodeError:
+        raise ConfigError(f"{path} is not valid YAML: it is not UTF-8 text") from None
+    try:
+        raw = parse_yaml(text)
+    except ValueError as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from None
     if not isinstance(raw, dict):
         raise ConfigError(f"{path} must contain a YAML mapping")
     target = raw.get("target")

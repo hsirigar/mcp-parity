@@ -23,8 +23,8 @@ from toolparity.models import (
 )
 from toolparity.normalize import canonical_value, observe_mcp, observe_rest
 from toolparity.redact import Redactor, safe_url
-from toolparity.rest_client import RestClient
-from toolparity.schema import compare_with_operation, find_operation
+from toolparity.rest_client import RestClient, build_request
+from toolparity.schema import compare_with_operation, find_operation, requires_body
 
 _MASKED = (
     "MCP servers hide the details of unexpected exceptions. With FastMCP that is every exception "
@@ -54,6 +54,7 @@ class Session:
         self.rest = RestClient(config.target.base_url, config.timeout_seconds)
         self.mcp = McpClient(config.target.resolved_mcp_url, config.timeout_seconds)
         self.redactor = Redactor(config)
+        self._openapi: dict[str, Any] | TargetError | None = None
 
     def wants(self, check_id: str) -> bool:
         """Whether a check was selected with --only. Without it every check is."""
@@ -67,10 +68,36 @@ class Session:
             # This message can reach the terminal without passing through a report.
             raise TargetError(self.redactor.scrub(str(exc))) from None
 
+    async def openapi(self) -> dict[str, Any]:
+        """The OpenAPI document. It is requested only once, also if that fails."""
+        if self._openapi is None:
+            headers = self.config.identity(self.config.discovery_identity).for_rest()
+            address = self.config.target.resolved_openapi_url
+            try:
+                self._openapi = await self.rest.fetch_openapi(address, headers)
+            except TargetError as exc:
+                self._openapi = exc
+        if isinstance(self._openapi, TargetError):
+            raise self._openapi
+        return self._openapi
+
     async def observe_rest(self, mapping: Mapping, case: Case) -> Observation:
         headers = self.config.identity(case.identity).for_rest()
-        reply = await self.rest.call(mapping.rest, case.for_rest, headers)
+        body_required = await self._needs_empty_body(mapping, case)
+        reply = await self.rest.call(mapping.rest, case.for_rest, headers, body_required)
         return observe_rest(reply, mapping.rest)
+
+    async def _needs_empty_body(self, mapping: Mapping, case: Case) -> bool:
+        """Whether a case without body fields must send `{}`. Only OpenAPI can tell."""
+        endpoint = mapping.rest
+        if not endpoint.has_body or endpoint.body_arg:
+            return False
+        if build_request(endpoint, case.for_rest)[2] is not None:
+            return False
+        try:
+            return requires_body(await self.openapi(), endpoint)
+        except TargetError:
+            return False
 
     async def observe_mcp(
         self, mapping: Mapping, identity: str, args: dict[str, Any]
@@ -262,11 +289,9 @@ async def check_schemas(session: Session) -> list[CheckResult]:
     ]
     if not mappings:
         return []
-    target = session.config.target
-    identity = session.config.identity(session.config.discovery_identity)
     try:
         tools = await session.list_tools()
-        openapi = await session.rest.fetch_openapi(target.resolved_openapi_url, identity.for_rest())
+        openapi = await session.openapi()
     except TargetError as exc:
         finding = Finding(code="transport", message=str(exc))
         return [_schema_result(mapping, Status.ERROR, [finding]) for mapping in mappings]

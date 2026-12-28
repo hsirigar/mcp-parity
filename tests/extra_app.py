@@ -56,6 +56,17 @@ def search_tool(text: str = "", limit: int = 10) -> SearchRequest:
     return SearchRequest(text=text, limit=limit)
 
 
+@app.post("/reports")
+def report(body: QuoteRequest | None = None) -> dict[str, str]:
+    # An empty object is invalid here, because a product is required once there is a body.
+    return {"about": body.product if body else "everything"}
+
+
+@mcp.tool(name="report")
+def report_tool(product: str | None = None, units: int = 1) -> dict[str, str]:
+    return {"about": product or "everything"}
+
+
 @app.get("/slow")
 def slow() -> int:
     time.sleep(3)

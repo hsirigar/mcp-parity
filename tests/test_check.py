@@ -111,6 +111,13 @@ mappings:
     rest: {method: POST, path: /search}
     mcp: {tool: search}
     cases: [{name: only defaults, expect: {body: {limit: 10}}}]
+  - name: report
+    rest: {method: POST, path: /reports}
+    mcp: {tool: report}
+    check_schema: false
+    cases:
+      - {name: without a body, expect: {body: {about: everything}}}
+      - {name: with a body, args: {product: tea, units: 1}, expect: {body: {about: tea}}}
   - name: slow
     rest: {path: /slow}
     mcp: {tool: slow}
@@ -162,6 +169,11 @@ def test_an_unrelated_app_with_bodies_envelopes_and_renamed_fields(extra):
 def test_a_body_whose_fields_are_all_optional(extra):
     assert extra["search::only defaults"].findings == []
     assert extra["search::tool schema matches OpenAPI"].findings == []
+
+
+def test_an_optional_body_is_left_out(extra):
+    assert extra["report::without a body"].findings == []
+    assert extra["report::with a body"].findings == []
 
 
 def test_timeouts_are_reported_for_both_interfaces(extra):

@@ -205,9 +205,11 @@ def test_requests_are_split_into_path_query_and_body():
     )
     post = RestEndpoint(method="POST", path="/a", query_args=["dry"])
     assert build_request(post, {"dry": True, "n": None}) == ("/a", {"dry": True}, {"n": None})
-    # Without fields, the body is still an object: all of them may be optional.
-    assert build_request(post, {"dry": True}) == ("/a", {"dry": True}, {})
+    # Without fields, only a required body is sent: an empty one can be invalid.
+    assert build_request(post, {"dry": True}) == ("/a", {"dry": True}, None)
+    assert build_request(post, {"dry": True}, body_required=True) == ("/a", {"dry": True}, {})
     assert build_request(RestEndpoint(method="DELETE", path="/a"), {}) == ("/a", {}, None)
     whole = RestEndpoint(method="POST", path="/a", body_arg="payload")
     assert build_request(whole, {}) == ("/a", {}, None)
+    assert build_request(whole, {}, body_required=True) == ("/a", {}, None)
     assert build_request(whole, {"payload": [1]}) == ("/a", {}, [1])

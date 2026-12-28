@@ -1,7 +1,7 @@
 import pytest
 
 from tests.conftest import CONTRACT
-from toolparity.config import Identity, load_config
+from toolparity.config import Identity, ParityConfig, load_config
 from toolparity.redact import REDACTED, Redactor, safe_url
 
 
@@ -70,3 +70,30 @@ def test_ordinary_values_are_kept():
 
 def test_urls_lose_user_info_and_query():
     assert safe_url("https://user:pw@host:1/mcp?api_key=1") == "https://host:1/mcp"
+    # Without percent-encoding, the password ends up in other parts of the address.
+    assert "secret" not in safe_url("https://user:secret/1@host/mcp")
+
+
+def test_credentials_in_an_address_are_removed_from_messages():
+    target = {
+        "base_url": "http://user:pass%2Fword@127.0.0.1:1",
+        "mcp_url": "http://127.0.0.1:1/mcp?profile=long-profile&api_key=key-in-query",
+    }
+    config = ParityConfig.model_validate(
+        {"version": 1, "name": "t", "target": target}
+        | {"mappings": [{"name": "m", "rest": {"path": "/a"}, "mcp": {"tool": "t"}}]}
+    )
+    scrub = Redactor(config).scrub
+    for text in (
+        "for url 'http://user:pass%2Fword@127.0.0.1:1/a?b=1'",
+        "password pass/word",
+        f"for url '{target['mcp_url']}'",
+        "the key is key-in-query",
+        "see http://someone:else@other.example/x",
+    ):
+        cleaned = scrub(text)
+        for secret in ("pass%2F", "pass/word", "key-in-query", "long-profile", "someone:else"):
+            assert secret not in cleaned
+    # Links of the application itself are data.
+    link = "http://127.0.0.1:1/items?page=2"
+    assert scrub(link) == link

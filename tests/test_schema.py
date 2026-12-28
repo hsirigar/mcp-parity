@@ -1,3 +1,4 @@
+import json
 from typing import Any
 
 import pytest
@@ -345,3 +346,165 @@ def test_parts_of_all_of_that_forbid_other_fields_are_not_merged():
     assert canonical(parts, {}) != canonical(merged, {})
     # Such parts must not get in the way of renaming.
     assert codes(rest_with(output=parts), tool({}, output=parts)) == []
+
+
+def document(defs, name, output=None):
+    """An OpenAPI document and a tool that use the same definitions."""
+    text = json.dumps(defs)
+    openapi = rest_with({"$ref": f"#/$defs/{name}"}, {"$ref": f"#/$defs/{name}"})
+    return openapi | {"$defs": json.loads(text)}
+
+
+def recursive_tool(defs, schema):
+    return Tool(
+        name="t",
+        input_schema={"type": "object", "properties": {"x": schema}, "$defs": defs},
+        output_schema={**schema, "$defs": defs},
+    )
+
+
+def tree(name, value=INTEGER, wrap=lambda ref: {"type": "array", "items": ref}, **more):
+    ref = {"$ref": f"#/$defs/{name}"}
+    return {
+        "type": "object",
+        "properties": {"value": value, "next": wrap(ref), **more},
+        "required": ["value"],
+    }
+
+
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        lambda ref: {"type": "array", "items": ref},
+        lambda ref: {"anyOf": [ref, NULL]},
+        lambda ref: {"type": "object", "additionalProperties": ref},
+        lambda ref: {"type": "array", "prefixItems": [ref, STRING]},
+    ],
+    ids=["list", "optional", "dictionary", "tuple"],
+)
+def test_recursive_types_match_whatever_they_are_called(wrap):
+    rest = document({"Tree-Output": tree("Tree-Output", wrap=wrap)}, "Tree-Output")
+    defs = {"Tree": tree("Tree", wrap=wrap)}
+    # FastMCP writes the outermost level out, and refers to the definition below it.
+    for schema in ({"$ref": "#/$defs/Tree"}, defs["Tree"]):
+        assert codes(rest, recursive_tool(defs, schema)) == []
+        for other in ({"$ref": "#/$defs/Tree"}, defs["Tree"]):
+            assert changes(recursive_tool(defs, schema), recursive_tool(defs, other)) == ([], 0)
+
+
+def test_a_difference_inside_a_recursive_type_is_found():
+    rest = document({"T": tree("T")}, "T")
+    different = {"Tree": tree("Tree", value=STRING)}
+    ref = {"$ref": "#/$defs/Tree"}
+    assert codes(rest, recursive_tool(different, ref)) == [
+        ("argument_schema", "arguments.x"),
+        ("output_schema", "output.value"),
+    ]
+    # The same at the top, but not below it.
+    top = tree("Tree")
+    assert codes(rest, recursive_tool(different, top)) == [
+        ("argument_schema", "arguments.x"),
+        ("output_schema", "output.next[]"),
+    ]
+    # The list contains texts and lists, not only lists.
+    json_like = {"J": {"anyOf": [STRING, {"type": "array", "items": {"$ref": "#/$defs/J"}}]}}
+    only_lists = {"J": {"type": "array", "items": {"$ref": "#/$defs/J"}}}
+    assert codes(document(json_like, "J"), recursive_tool(only_lists, {"$ref": "#/$defs/J"})) != []
+
+
+def test_mutually_recursive_types_and_nested_unions():
+    def defs(a, b):
+        return {
+            a: tree(a, wrap=lambda _: {"anyOf": [{"$ref": f"#/$defs/{b}"}, NULL]}),
+            b: {"anyOf": [STRING, {"type": "array", "items": {"$ref": f"#/$defs/{a}"}}]},
+        }
+
+    for first, second in (("A", "Q"), ("B", "P")):
+        subject = recursive_tool(defs("Q", "P"), {"$ref": f"#/$defs/{second}"})
+        assert codes(document(defs("A", "B"), first), subject) == []
+        other = "P" if second == "Q" else "Q"
+        assert (
+            codes(
+                document(defs("A", "B"), first),
+                recursive_tool(defs("Q", "P"), {"$ref": f"#/$defs/{other}"}),
+            )
+            != []
+        )
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        ({"value": {"type": "number"}}, ([], 1)),
+        ({"extra": STRING}, ([], 1)),
+        ({"value": STRING}, (["arguments.x"], 0)),
+        ({"wrap": lambda ref: ref}, (["arguments.x"], 0)),
+        ({"wrap": lambda ref: {"type": "array", "items": {"anyOf": [ref, NULL]}}}, ([], 1)),
+    ],
+)
+def test_changes_of_a_recursive_argument(change, expected):
+    def subject(schema):
+        ref = {"$ref": "#/$defs/T"}
+        return tool({"x": ref}).model_copy(
+            update={"input_schema": {"properties": {"x": ref}, "$defs": {"T": schema}}}
+        )
+
+    old, new = subject(tree("T")), subject(tree("T", **change))
+    assert changes(old, new) == expected
+    if expected[1]:
+        assert changes(new, old) == (["arguments.x"], 0)
+
+
+def test_a_rule_next_to_a_recursive_reference_is_kept():
+    def nested(limit):
+        ref = {"$ref": "#/$defs/T", "minProperties": limit}
+        return {"T": tree("T", wrap=lambda _: {"type": "array", "items": ref})}
+
+    ref = {"$ref": "#/$defs/T"}
+    assert codes(document(nested(1), "T"), recursive_tool(nested(1), ref)) == []
+    assert codes(document(nested(1), "T"), recursive_tool(nested(2), ref)) != []
+    # A type that is defined as itself has no meaning, but must not cause an endless loop.
+    assert codes(document({"T": ref}, "T"), recursive_tool({"T": ref}, ref)) == []
+
+
+CAT = {"properties": {"kind": {"const": "cat", "default": "cat"}, "a": INTEGER}, "type": "object"}
+DOG = {"properties": {"kind": {"const": "dog", "default": "dog"}, "a": INTEGER}, "type": "object"}
+
+
+def test_a_field_with_one_possible_value_need_not_be_required_by_both():
+    def union(*required):
+        return {"oneOf": [{**kind, "required": [*required]} for kind in (CAT, DOG)]}
+
+    # FastMCP requires the discriminator and FastAPI does not.
+    for wrap in (lambda schema: schema, listed, dictionary):
+        rest = rest_with(wrap(union("a")), wrap(union("a")))
+        same = wrap(union("a", "kind"))
+        assert codes(rest, tool({"x": same}, output=same)) == []
+        different = wrap(union("kind"))
+        assert len(codes(rest, tool({"x": different}, output=different))) == 2
+    # Two values are a choice, which a caller has to know about.
+    choice = {"properties": {"kind": {"enum": ["cat", "dog"]}}, "type": "object"}
+    assert codes(rest_with(choice), tool({"x": {**choice, "required": ["kind"]}})) != []
+    # In a new version of a tool it is still a change.
+    assert changes(tool({"x": union("a")}), tool({"x": union("a", "kind")})) == (["arguments.x"], 0)
+
+
+@pytest.mark.parametrize(
+    ("rest", "mcp", "same"),
+    [
+        ({"type": "string", "enum": ["a"], "format": "enum"}, {"enum": ["a"]}, True),
+        ({"type": "string", "format": "field-mask"}, STRING, True),
+        ({"type": "string", "format": "bytes"}, {**STRING, "contentEncoding": "base64"}, True),
+        ({"type": "string", "format": "byte"}, {**STRING, "contentEncoding": "base64"}, True),
+        ({"type": "string", "format": "bytes"}, STRING, False),
+        ({"type": "string", "format": "date-time"}, STRING, False),
+    ],
+)
+def test_formats_of_openapi_generators(rest, mcp, same):
+    found = codes(rest_with(rest, rest), tool({"x": mcp}, output=mcp))
+    assert len(found) == (0 if same else 2)
+
+
+def test_types_that_exclude_each_other_accept_nothing():
+    assert canonical({"allOf": [STRING, INTEGER]}, {}) == canonical(False, {})
+    assert canonical({"allOf": [{"enum": [1]}, {"enum": [True, 1]}]}, {}) == {"enum": [1]}

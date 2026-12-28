@@ -51,6 +51,39 @@ HTML report ([download the full file](https://github.com/hsirigar/toolparity/blo
 Agreement is not enough. Security cases must declare the correct outcome, so two interfaces that share
 the same authorization bug still fail.
 
+## Tried on a real application
+
+[Memos](https://github.com/usememos/memos) is a note-taking application, written in Go by other people, with
+a REST API and a built-in MCP server. On 28 December 2026, ToolParity compared 9 of the 34 tools of version
+26.11.3 with their endpoints. Of 43 checks, 41 passed:
+
+| | Passed |
+| --- | --- |
+| Authentication, authorization, and other users' private memos | 16 of 16 |
+| Same data, same errors, same schema | 22 of 22 |
+| Same input rejected | 3 of 5 |
+
+Both failures are the same kind of difference. The OpenAPI document of Memos requires `content` and lists
+the allowed values of `visibility`. The MCP tool enforces both, and the REST API neither:
+
+| Creating a memo | REST | MCP |
+| --- | --- | --- |
+| without `content` | `200`, an empty memo | `missing required argument "body.content"` |
+| with `visibility: EVERYONE` | `200`, saved as `PRIVATE` | rejected, not an allowed value |
+
+Neither exposes data. But an integration with a typing error in `visibility` gets an error from one
+interface, and a memo that nobody else can see from the other.
+
+The run also found mistakes in ToolParity itself, such as false alarms about the formats that Google's
+OpenAPI generator adds. They are fixed. To repeat it, start an empty
+[Memos 26.11.3](https://github.com/usememos/memos/releases/tag/26.11.3) with
+`./memos --port 8081 --data "$(mktemp -d)"`, and in a checkout of this repository run:
+
+```bash
+eval "$(python3 examples/memos_setup.py)"        # creates two users and four memos
+toolparity check --config examples/memos.yaml    # exit code 1
+```
+
 ## Quickstart
 
 You need [uv](https://docs.astral.sh/uv/).
@@ -92,6 +125,9 @@ It does not depend on FastAPI: it needs a REST API and an MCP server that speaks
 test suite runs it against FastMCP, which `app.mcp()` uses, and the official Python SDK. Error messages of
 the official TypeScript SDK are recognised too. Other servers may need a few `error_patterns`.
 
+The schema check reads `openapi_url`, which is `/openapi.json` unless you set it. The document can be JSON or
+YAML, and can be on another host, which receives no credentials.
+
 Describe the endpoints and tools that should be equivalent:
 
 ```yaml
@@ -124,6 +160,9 @@ mappings:
 
 [examples/your-app.yaml](https://github.com/hsirigar/toolparity/blob/main/examples/your-app.yaml) shows every setting: JSON bodies, renamed arguments and
 fields, response envelopes, ignored fields, tolerances, and custom error patterns.
+
+A case without body fields sends an empty object if the OpenAPI document says that the body is required, and
+no body otherwise. With `body_arg`, one argument is the whole body, so a case can send exactly what it wants.
 
 A case without `expect` means that both interfaces must succeed and agree. Two rejections, for example of
 an expired token, are a failure unless the case declares them with `expect.outcome`.

@@ -2,7 +2,7 @@
 
 import re
 from typing import Any
-from urllib.parse import urlsplit, urlunsplit
+from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 from toolparity.config import ParityConfig
 
@@ -15,8 +15,10 @@ _SENSITIVE_KEY = re.compile(
 )
 _CREDENTIAL_TEXT = re.compile(
     r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}"  # Authorization header values
-    r"|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*",  # JSON Web Tokens
+    r"|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*"  # JSON Web Tokens
+    r"|(?<=://)[^\s/?#@]+(?=@)",  # The user name and password of a URL
 )
+_LINK = re.compile(r"https?://[^\s'\"<>]+")
 # Standard headers that describe a request. Any other configured header may be a credential.
 _ORDINARY_HEADERS = {
     *("accept", "accept-encoding", "accept-language", "cache-control", "content-type"),
@@ -40,6 +42,15 @@ class Redactor:
                 secrets.update({value.strip(), value.strip().rpartition(" ")[2]})
                 if name.lower() == "cookie":
                     secrets.update(part.partition("=")[2].strip() for part in value.split(";"))
+        target = config.target
+        addresses = (target.base_url, target.resolved_mcp_url, target.resolved_openapi_url)
+        for address in addresses:
+            password = urlsplit(address).password or ""
+            secrets.update({password, unquote(password)})
+            for name, value in parse_qsl(urlsplit(address).query):
+                if _SENSITIVE_KEY.search(name):
+                    secrets.add(value)
+        self._addresses = {safe_url(address) for address in addresses if urlsplit(address).query}
         # Longest first, so a secret containing another one is replaced whole.
         self._secrets = sorted(
             (secret for secret in secrets if len(secret) >= _MIN_SECRET_LENGTH),
@@ -64,12 +75,31 @@ class Redactor:
         return self._text(value) if isinstance(value, str) else value
 
     def _text(self, text: str) -> str:
+        if self._addresses:
+            text = _LINK.sub(self._link, text)
         for secret in self._secrets:
             text = text.replace(secret, REDACTED)
         return _CREDENTIAL_TEXT.sub(REDACTED, text)
 
+    def _link(self, match: re.Match[str]) -> str:
+        """Shorten a configured address that has a query. Links in responses stay as they are."""
+        shortened = safe_url(match[0])
+        return shortened if shortened in self._addresses else match[0]
+
 
 def safe_url(url: str) -> str:
     """Drop user info and the query string, where credentials are sometimes placed."""
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # Not a number if a password contains a slash, for example.
+    except ValueError:
+        return "(an address that is not valid)"
     return urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))
+
+
+def same_origin(one: str, other: str) -> bool:
+    def origin(url: str) -> tuple[str, str | None, int | None]:
+        parts = urlsplit(url)
+        return parts.scheme, parts.hostname, parts.port or {"http": 80, "https": 443}[parts.scheme]
+
+    return origin(one) == origin(other)

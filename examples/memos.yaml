@@ -1,0 +1,223 @@
+# ToolParity against Memos (https://github.com/usememos/memos), a note-taking application with a REST
+# API and an MCP server. memos_setup.py creates the users and memos. See "Tried on a real application"
+# in the README.
+version: 1
+name: Memos 26.11.3
+
+target:
+  base_url: ${MEMOS_URL:-http://127.0.0.1:8081}
+  mcp_url: /mcp
+  # Memos does not serve its OpenAPI document. No credentials are sent to other hosts.
+  openapi_url: https://raw.githubusercontent.com/usememos/memos/26.11.3/proto/gen/openapi.yaml
+
+identities:
+  alice: { bearer_token: "${ALICE_TOKEN}" } # an administrator
+  bob: { bearer_token: "${BOB_TOKEN}" }
+  stranger: { bearer_token: memos_pat_not_a_real_token }
+
+discovery_identity: bob
+
+error_patterns: # "404 Not Found: memo not found", for example
+  - { pattern: "^400 ", outcome: invalid_input }
+  - { pattern: "^401 ", outcome: unauthenticated }
+  - { pattern: "^403 ", outcome: forbidden }
+  - { pattern: "^404 ", outcome: not_found }
+  - { pattern: "^missing required|^argument .* must be|do not match input schema", outcome: invalid_input }
+
+mappings:
+  - name: get_memo
+    rest: { path: "/api/memos/{memo}" }
+    mcp: { tool: memo_get_memo }
+    read_only: true
+    cases:
+      - name: own private memo
+        as: bob
+        args: { memo: bob-private }
+        expect: { body: { creator: users/bob, visibility: PRIVATE, content: Only for Bob } }
+      - name: protected memo of someone else
+        as: alice
+        args: { memo: bob-protected }
+        expect: { body: { creator: users/bob, visibility: PROTECTED } }
+      - name: private memo of someone else
+        dimension: tenant_isolation
+        as: bob
+        args: { memo: alice-private }
+        expect: { outcome: [forbidden, not_found], must_not_contain: [Only for Alice] }
+      - name: an administrator can read any memo by name
+        dimension: authorization
+        as: alice
+        args: { memo: bob-private }
+        expect: { body: { content: Only for Bob } }
+      - name: unknown memo
+        dimension: error
+        as: bob
+        args: { memo: does-not-exist }
+        expect: { outcome: not_found }
+      - name: without a token
+        dimension: authentication
+        args: { memo: alice-private }
+        expect: { outcome: unauthenticated }
+      - name: with a wrong token
+        dimension: authentication
+        as: stranger
+        args: { memo: alice-private }
+        expect: { outcome: unauthenticated }
+
+  - name: list_memos
+    rest: { path: /api/memos }
+    mcp: { tool: memo_list_memos }
+    read_only: true
+    cases:
+      - name: Bob does not see private memos of Alice
+        dimension: tenant_isolation
+        as: bob
+        args: { orderBy: name }
+        expect: { must_not_contain: [Only for Alice] }
+      - name: an administrator does not see private memos of others in a list
+        dimension: tenant_isolation
+        as: alice
+        args: { orderBy: name }
+        expect: { must_not_contain: [Only for Bob] }
+      - name: two per page
+        as: bob
+        args: { pageSize: 2, orderBy: name }
+      - name: filter
+        as: bob
+        args: { filter: 'visibility == "PROTECTED"' }
+        expect: { body: { memos: [{ name: memos/bob-protected }] } }
+      - name: filter with a syntax error
+        dimension: validation
+        as: bob
+        args: { filter: "visibility ==" }
+        expect: { outcome: invalid_input }
+      - name: page size that is not a number
+        dimension: validation
+        as: bob
+        args: { pageSize: many }
+        expect: { outcome: invalid_input }
+      - name: unknown state
+        dimension: validation
+        as: bob
+        args: { state: LOST }
+        expect: { outcome: invalid_input }
+      - name: without a token
+        dimension: authentication
+        expect: { outcome: unauthenticated }
+
+  - name: create_memo
+    rest: { method: POST, path: /api/memos, query_args: [memoId], body_arg: body }
+    mcp: { tool: memo_create_memo }
+    # On purpose, the tool does not require the visibility and state that OpenAPI requires.
+    schema_ignore: [body]
+    normalize: { ignore_fields: [name, createTime, updateTime] }
+    cases:
+      - name: a new private memo
+        as: bob
+        args: { body: { content: "Hello #test", visibility: PRIVATE, state: NORMAL } }
+        expect: { body: { creator: users/bob, visibility: PRIVATE, tags: [test] } }
+      - name: only the content
+        as: bob
+        args: { body: { content: Defaults } }
+        expect: { body: { visibility: PRIVATE, state: NORMAL } }
+      # The next two fail: REST accepts what the OpenAPI document and the tool reject.
+      - name: without content
+        dimension: validation
+        as: bob
+        args: { body: { visibility: PRIVATE, state: NORMAL } }
+        expect: { outcome: invalid_input }
+      - name: unknown visibility
+        dimension: validation
+        as: bob
+        args: { body: { content: x, visibility: EVERYONE, state: NORMAL } }
+        expect: { outcome: invalid_input }
+      - name: without a token
+        dimension: authentication
+        args: { body: { content: x, visibility: PUBLIC, state: NORMAL } }
+        expect: { outcome: unauthenticated }
+
+  - name: update_memo
+    rest: { method: PATCH, path: "/api/memos/{memo}", query_args: [updateMask], body_arg: body }
+    mcp: { tool: memo_update_memo }
+    schema_ignore: [body] # The same: an update needs only the fields that change.
+    normalize: { ignore_fields: [updateTime] }
+    cases:
+      - name: pin a memo
+        as: alice
+        args: { memo: alice-public, updateMask: pinned, body: { pinned: true } }
+        expect: { body: { pinned: true, content: "For everyone #news" } }
+      - name: memo of someone else
+        dimension: authorization
+        as: bob
+        args: { memo: alice-public, updateMask: content, body: { content: Changed by Bob } }
+        expect: { outcome: forbidden }
+      - name: without a token
+        dimension: authentication
+        args: { memo: alice-public, updateMask: content, body: { content: Changed } }
+        expect: { outcome: unauthenticated }
+
+  - name: delete_memo
+    rest: { method: DELETE, path: "/api/memos/{memo}" }
+    mcp: { tool: memo_delete_memo }
+    cases:
+      - name: memo of someone else
+        dimension: authorization
+        as: bob
+        args: { memo: alice-public }
+        expect: { outcome: forbidden }
+      - name: unknown memo
+        dimension: error
+        as: bob
+        args: { memo: does-not-exist }
+        expect: { outcome: not_found }
+      - name: without a token
+        dimension: authentication
+        args: { memo: alice-public }
+        expect: { outcome: unauthenticated }
+
+  - name: current_user
+    rest: { path: /api/auth/me }
+    mcp: { tool: auth_get_current_user }
+    read_only: true
+    cases:
+      - name: Bob
+        as: bob
+        expect: { body: { user: { username: bob, role: USER } } }
+      - name: without a token
+        dimension: authentication
+        expect: { outcome: unauthenticated }
+
+  - name: memo_views
+    rest: { path: "/api/users/{user}/views" }
+    mcp: { tool: user_list_memo_views }
+    read_only: true
+    cases:
+      - name: own views
+        as: bob
+        args: { user: bob }
+      - name: views of someone else
+        dimension: tenant_isolation
+        as: bob
+        args: { user: alice }
+        expect: { outcome: [forbidden, not_found] }
+
+  - name: list_attachments
+    rest: { path: /api/attachments }
+    mcp: { tool: attachment_list_attachments }
+    read_only: true
+    cases:
+      - name: own attachments
+        as: bob
+      - name: without a token
+        dimension: authentication
+        expect: { outcome: unauthenticated }
+
+  - name: list_spaces
+    rest: { path: /api/spaces }
+    mcp: { tool: space_list_spaces }
+    read_only: true
+    cases:
+      - name: own spaces
+        as: bob
+      - name: without a token
+        dimension: authentication
+        expect: { outcome: unauthenticated }
