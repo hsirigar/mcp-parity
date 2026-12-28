@@ -266,6 +266,7 @@ flowchart LR
 | `rest_client`, `mcp_client` | One real request each, with timeouts |
 | `normalize` | Raw answers to outcomes and comparable data |
 | `compare`, `schema` | Differences between values and between JSON Schemas |
+| `schema_graph` | Reads JSON Schemas, following each reference once |
 | `runner` | Runs cases and judges them against the contract and each other |
 | `timemachine` | Record and replay |
 | `redact`, `reporting` | Credential removal and the output formats |
