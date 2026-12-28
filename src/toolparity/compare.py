@@ -4,7 +4,7 @@ import json
 import math
 import re
 from collections import Counter, defaultdict, deque
-from collections.abc import Callable, Hashable, Iterator
+from collections.abc import Callable, Hashable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -35,6 +35,19 @@ class Difference:
 
 def without_indexes(path: str) -> str:
     return _INDEX.sub("", path)
+
+
+def new_names(fields: Iterable[str], rename: dict[str, str]) -> dict[str, str]:
+    """The name of every field of one object after renaming.
+
+    Two fields never get the same name, because one of their values would be lost. Those that
+    would keep their own names instead, so that a comparison sees both.
+    """
+    names = {field: rename.get(field, field) for field in fields}
+    while len(set(names.values())) < len(names):
+        uses = Counter(names.values())
+        names = {field: name if uses[name] == 1 else field for field, name in names.items()}
+    return names
 
 
 def is_ignored(path: str, ignore: list[str]) -> bool:

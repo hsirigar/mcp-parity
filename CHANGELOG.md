@@ -15,6 +15,12 @@ so when it does.
 - `expect: { body: null }` means that both responses must be empty. It was treated as if nothing had been said
   about the body. In the JSON report, `expected` has a `body` only if the case has one.
 
+**Fixed**
+
+- `rename_mcp_fields` no longer overwrites a value. If a tool returns both `order_id` and `id`, renaming
+  `order_id` to `id` kept only the last of them, which could hide a wrong value. Such fields now keep their own
+  names, so both are compared, and the report says why. The declared schema is treated the same way.
+
 ## 0.1.3 (2026-12-28)
 
 **Fixed**

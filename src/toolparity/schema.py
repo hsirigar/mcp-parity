@@ -8,7 +8,7 @@ from typing import Any, Literal
 
 from mcp_types import Tool
 
-from toolparity.compare import is_ignored, without_indexes
+from toolparity.compare import is_ignored, new_names, without_indexes
 from toolparity.config import Mapping, Normalize, RestEndpoint
 from toolparity.models import Finding
 from toolparity.schema_graph import (
@@ -182,10 +182,12 @@ def _descend(schema: Node, path: str | None) -> Node:
 def _rename(schema: Node, names: dict[str, str]) -> Node:
     def rename(content: Schema) -> Schema:
         result = dict(content)
+        required = result.get("required", [])
+        new = new_names({**result.get("properties", {}), **dict.fromkeys(required)}, names)
         if "properties" in result:
-            result["properties"] = {names.get(k, k): v for k, v in result["properties"].items()}
+            result["properties"] = {new[k]: v for k, v in result["properties"].items()}
         if "required" in result:
-            result["required"] = sorted(names.get(name, name) for name in result["required"])
+            result["required"] = sorted(new[name] for name in required)
         return result
 
     return transform(schema, rename)

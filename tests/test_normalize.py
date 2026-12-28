@@ -3,10 +3,11 @@ import json
 import pytest
 from mcp_types import CallToolResult, TextContent
 
-from toolparity.config import ErrorPattern, McpTool, RestEndpoint
+from toolparity.compare import compare
+from toolparity.config import ErrorPattern, McpTool, Normalize, RestEndpoint
 from toolparity.mcp_client import McpReply
 from toolparity.models import Outcome
-from toolparity.normalize import observe_mcp, observe_rest
+from toolparity.normalize import canonical_value, observe_mcp, observe_rest
 from toolparity.rest_client import RestReply, build_request
 
 ENDPOINT = RestEndpoint(path="/x")
@@ -213,3 +214,30 @@ def test_requests_are_split_into_path_query_and_body():
     assert build_request(whole, {}) == ("/a", {}, None)
     assert build_request(whole, {}, body_required=True) == ("/a", {}, None)
     assert build_request(whole, {"payload": [1]}) == ("/a", {}, [1])
+
+
+def test_renaming_never_loses_a_value():
+    names = {"order_id": "id", "ref": "id", "id": "order"}
+    for given, renamed in [
+        ({"order_id": 1}, {"id": 1}),
+        ({"order_id": 1, "id": 2}, {"id": 1, "order": 2}),  # Both move, so there is room.
+        ({"order_id": 1, "ref": 2}, {"order_id": 1, "ref": 2}),
+        # If `id` has to stay, nothing else can be called `id` either.
+        ({"order_id": 1, "id": 2, "order": 3}, {"order_id": 1, "id": 2, "order": 3}),
+        ({"a": [{"order_id": 1, "ref": 1}], "ref": 5}, {"a": [{"order_id": 1, "ref": 1}], "id": 5}),
+    ]:
+        for fields in (given, dict(reversed(given.items()))):
+            assert canonical_value(fields, names) == renamed
+
+
+@pytest.mark.parametrize("order", [("id", "order_id"), ("order_id", "id")])
+def test_a_wrong_value_cannot_hide_behind_a_renamed_field(order):
+    values = {"id": 999, "order_id": 1}
+    reply = McpReply(
+        result=CallToolResult(content=[], structured_content={name: values[name] for name in order})
+    )
+    seen = observe_mcp(reply, McpTool(tool="t"), [], {"order_id": "id"})
+    differences = compare({"id": 1}, seen.data, Normalize())
+    assert {item.path for item in differences} == {"$.id", "$.order_id"}
+    [note] = seen.notes
+    assert note.startswith("'order_id' was not renamed to 'id'")

@@ -8,6 +8,7 @@ from typing import Any
 
 from mcp_types import CallToolResult
 
+from toolparity.compare import new_names
 from toolparity.config import ErrorPattern, McpTool, RestEndpoint
 from toolparity.mcp_client import McpReply
 from toolparity.models import Observation, Outcome
@@ -74,13 +75,20 @@ def outcome_from_text(text: str, patterns: list[ErrorPattern]) -> Outcome:
     return Outcome.UNCLASSIFIED_ERROR
 
 
-def canonical_value(value: Any, rename: dict[str, str] | None = None) -> Any:
-    """Rename fields and write timestamps in UTC, so equal instants compare equal."""
+def canonical_value(
+    value: Any, rename: dict[str, str] | None = None, kept: set[str] | None = None
+) -> Any:
+    """Rename fields and write timestamps in UTC, so equal instants compare equal.
+
+    `kept` receives the names of fields that could not be renamed. See `new_names`.
+    """
     if isinstance(value, dict):
-        names = rename or {}
-        return {names.get(k, k): canonical_value(item, rename) for k, item in value.items()}
+        names = new_names(value, rename or {})
+        if kept is not None and rename:
+            kept.update(key for key, name in names.items() if name != rename.get(key, key))
+        return {names[key]: canonical_value(item, rename, kept) for key, item in value.items()}
     if isinstance(value, list):
-        return [canonical_value(item, rename) for item in value]
+        return [canonical_value(item, rename, kept) for item in value]
     if isinstance(value, str) and _DATETIME.match(value):
         try:
             return datetime.fromisoformat(value).astimezone(UTC).isoformat()
@@ -219,4 +227,11 @@ def observe_mcp(
         data = parsed if tool.blocks_are_items or len(parsed) > 1 else next(iter(parsed), None)
     elif _is_wrapped(result, texts):
         data = data.get("result")
-    return _success(canonical_value(data, rename), tool.result_path, None, raw)
+    kept: set[str] = set()
+    seen = _success(canonical_value(data, rename, kept), tool.result_path, None, raw)
+    seen.notes = [
+        f"'{name}' was not renamed to '{rename[name]}' everywhere, because the tool also returns "
+        f"another field that has or would get that name."
+        for name in sorted(kept)
+    ]
+    return seen

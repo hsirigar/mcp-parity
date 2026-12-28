@@ -29,7 +29,7 @@ error_patterns:
 
 normalize: # can also be set per mapping
   ignore_fields: [request_id, meta.generated_at] # a name at any depth, or a path suffix
-  rename_mcp_fields: { orderId: order_id } # MCP name: REST name
+  rename_mcp_fields: { orderId: order_id } # MCP name: REST name, unless the object already has one
   ignore_order: false
   null_equals_missing: true
   float_tolerance: 0

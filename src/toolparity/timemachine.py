@@ -267,6 +267,7 @@ async def _replay_call(session: Session, mapping: Mapping, call: RecordedCall) -
         notes.append(f"The error text changed from {call.message!r} to {seen.message!r}.")
     if findings and status is Status.PASSED:
         status = Status.FAILED
+        notes += seen.notes
     return CheckResult(
         id=f"replay::{call.mapping}::{call.name}",
         mapping=call.mapping,

@@ -340,6 +340,11 @@ def test_renamed_and_ignored_output_fields():
     assert codes(openapi, subject) != []
     assert codes(openapi, subject, normalize={"rename_mcp_fields": {"b": "a"}}) == []
     assert codes(openapi, subject, normalize={"ignore_fields": ["a", "b"]}) == []
+    # Renaming must not hide a field that already has the new name.
+    both = {"type": "object", "properties": {"a": INTEGER, "b": STRING}, "required": ["a", "b"]}
+    names = {"rename_mcp_fields": {"b": "a"}}
+    found = codes(openapi, tool({}, output={"type": "array", "items": both}), normalize=names)
+    assert sorted(found) == [("output_schema", "output[].a"), ("output_schema", "output[].b")]
     # A path leads through lists without mentioning them, as it does for responses.
     texts, numbers = (
         {"properties": {"rows": listed({"properties": {"a": kind}})}} for kind in (STRING, INTEGER)

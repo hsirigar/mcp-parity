@@ -58,6 +58,8 @@ class Observation(BaseModel):
     message: str | None = None
     # Unprocessed text, used to look for forbidden content. Never written to a report.
     raw: str = Field(default="", exclude=True, repr=False)
+    # What a reader has to know to understand a difference. Part of the result, not of the answer.
+    notes: list[str] = Field(default_factory=list, exclude=True, repr=False)
 
 
 class Finding(BaseModel):

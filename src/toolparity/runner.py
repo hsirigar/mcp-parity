@@ -167,6 +167,7 @@ async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResul
         rest=rest,
         mcp=mcp,
         findings=findings,
+        notes=mcp.notes if findings else [],
         duration_ms=elapsed_ms(started),
     )
 
