@@ -72,7 +72,8 @@ the allowed values of `visibility`. The MCP tool enforces both, and the REST API
 | with `visibility: EVERYONE` | `200`, saved as `PRIVATE` | rejected, not an allowed value |
 
 Neither exposes data. But an integration with a typing error in `visibility` gets an error from one
-interface, and a memo that nobody else can see from the other.
+interface, and a memo that nobody else can see from the other. Both are reported to the project as
+[usememos/memos#6950](https://github.com/usememos/memos/issues/6950).
 
 The run also found mistakes in ToolParity itself, such as false alarms about the formats that Google's
 OpenAPI generator adds. They are fixed. To repeat it, start an empty
