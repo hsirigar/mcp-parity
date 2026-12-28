@@ -1,0 +1,59 @@
+# Publishes to PyPI when a GitHub release is published. There is no password or token: PyPI trusts
+# this file, in this repository, running in the environment "pypi".
+#
+# To release: set the version in pyproject.toml, run `uv lock`, and push both to main once CI passes.
+# Then publish a GitHub release with the tag v<version>, such as v0.1.0.
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false # Nothing from an earlier run may end up in a release.
+      - name: Require a tag that matches the version
+        run: |
+          version="v$(uv version --short)"
+          if [ "$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but pyproject.toml says $version"
+            exit 1
+          fi
+      - run: uv run --locked pytest
+      - run: uv build
+      - run: uvx twine check --strict dist/*
+      - run: uvx --from dist/*.whl toolparity --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  # Separate, so that no code from the build or the tests runs with permission to publish.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/toolparity/
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

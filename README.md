@@ -29,10 +29,10 @@ and fails your build when they differ, or when they agree on something your cont
 ╰─────────────────────────────────────────────────────────── tenant_isolation ─╯
 ```
 
-That is real output, shortened, from the [intentionally broken demo](demo/broken.py). The same run as an
-HTML report ([download the full file](docs/example-report.html)):
+That is real output, shortened, from the [intentionally broken demo](https://github.com/hsirigar/toolparity/blob/main/demo/broken.py). The same run as an
+HTML report ([download the full file](https://github.com/hsirigar/toolparity/blob/main/docs/example-report.html)):
 
-![HTML report with a matrix of passed and failed checks for each tool](docs/report.png)
+![HTML report with a matrix of passed and failed checks for each tool](https://raw.githubusercontent.com/hsirigar/toolparity/main/docs/report.png)
 
 ## What it checks
 
@@ -124,7 +124,7 @@ mappings:
         expect: { outcome: not_found, must_not_contain: [other-tenant] }
 ```
 
-[examples/your-app.yaml](examples/your-app.yaml) shows every setting: JSON bodies, renamed arguments and
+[examples/your-app.yaml](https://github.com/hsirigar/toolparity/blob/main/examples/your-app.yaml) shows every setting: JSON bodies, renamed arguments and
 fields, response envelopes, ignored fields, tolerances, and custom error patterns.
 
 A case without `expect` means that both interfaces must succeed and agree. Two rejections, for example of
@@ -236,14 +236,14 @@ flowchart LR
 
 A multi-tenant order API on SQLite with synthetic data, using native `app.mcp()`.
 
-- [`demo/fixed.py`](demo/fixed.py) shows how to do it right: one service layer and one set of
+- [`demo/fixed.py`](https://github.com/hsirigar/toolparity/blob/main/demo/fixed.py) shows how to do it right: one service layer and one set of
   constrained types, `app.mcp(auth=...)`, FastMCP's own `Depends` for the caller, and domain errors
   translated to `ToolError`.
-- [`demo/broken.py`](demo/broken.py) has mistakes that are easy to make, each labelled `DEFECT`. Two are
+- [`demo/broken.py`](https://github.com/hsirigar/toolparity/blob/main/demo/broken.py) has mistakes that are easy to make, each labelled `DEFECT`. Two are
   worth knowing about. Registering one function as both endpoint and tool turns a FastAPI
   `Depends()` parameter into an argument that clients can forge. An `HTTPException` raised in a tool is
   masked, so agents see `Error calling tool` instead of a 404.
-- [`demo/regressed.py`](demo/regressed.py) is a later release of the fixed app, for `replay`.
+- [`demo/regressed.py`](https://github.com/hsirigar/toolparity/blob/main/demo/regressed.py) is a later release of the fixed app, for `replay`.
 
 The broken app refuses requests that do not come from the loopback interface. Do not deploy it.
 
@@ -296,8 +296,8 @@ Issues and pull requests are welcome.
 
 ### Security
 
-Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
+Please report vulnerabilities privately, as described in [SECURITY.md](https://github.com/hsirigar/toolparity/blob/main/SECURITY.md).
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/hsirigar/toolparity/blob/main/LICENSE)
