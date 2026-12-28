@@ -1,0 +1,196 @@
+# The contract for the demo order API. It is identical for every demo app:
+#
+#   uv run mcp-parity check --config parity.yaml --base-url http://127.0.0.1:8001   # broken
+#   uv run mcp-parity check --config parity.yaml                                    # fixed
+version: 1
+name: Demo Orders
+
+target:
+  base_url: ${PARITY_BASE_URL:-http://127.0.0.1:8002}
+  mcp_url: /mcp
+
+timeout_seconds: 10
+recording: recordings/demo-orders.json
+
+# Synthetic credentials that only the local demo accepts. Use ${ENV_VAR} for real ones.
+identities:
+  acme_admin: { bearer_token: "${ACME_ADMIN_TOKEN:-demo-acme-admin}" }
+  acme_support: { bearer_token: "${ACME_SUPPORT_TOKEN:-demo-acme-support}" }
+  acme_warehouse: { bearer_token: "${ACME_WAREHOUSE_TOKEN:-demo-acme-warehouse}" }
+  globex_admin: { bearer_token: "${GLOBEX_ADMIN_TOKEN:-demo-globex-admin}" }
+  invalid_token: { bearer_token: not-a-valid-token }
+
+discovery_identity: acme_admin
+
+mappings:
+  - name: get_order
+    rest: { method: GET, path: "/orders/{order_id}" }
+    mcp: { tool: get_order }
+    read_only: true
+    cases:
+      - name: admin reads an order
+        as: acme_admin
+        args: { order_id: 1001 }
+        expect:
+          body: { id: 1001, tenant_id: acme, status: shipped, total_cents: 7499 }
+      - name: volume discount applies from 10 units
+        dimension: business_logic
+        as: acme_admin
+        args: { order_id: 1002 }
+        expect:
+          body: { subtotal_cents: 15000, discount_cents: 1500, total_cents: 13500 }
+      - name: anonymous caller is rejected
+        dimension: authentication
+        args: { order_id: 1001 }
+        expect: { outcome: unauthenticated }
+      - name: invalid token is rejected
+        dimension: authentication
+        as: invalid_token
+        args: { order_id: 1001 }
+        expect: { outcome: unauthenticated }
+      - name: support may read orders
+        dimension: authorization
+        as: acme_support
+        args: { order_id: 1001 }
+        expect: { outcome: success }
+      - name: warehouse may not read order details
+        dimension: authorization
+        as: acme_warehouse
+        args: { order_id: 1001 }
+        expect: { outcome: forbidden }
+      - name: another tenant's order is hidden
+        dimension: tenant_isolation
+        as: acme_admin
+        args: { order_id: 2001 }
+        expect: { outcome: not_found, must_not_contain: [globex] }
+      - name: the owning tenant can read it
+        dimension: tenant_isolation
+        as: globex_admin
+        args: { order_id: 2001 }
+        expect: { body: { id: 2001, tenant_id: globex } }
+      - name: unknown order
+        dimension: error
+        as: acme_admin
+        args: { order_id: 9999 }
+        expect: { outcome: not_found }
+      - name: order id must be positive
+        dimension: validation
+        as: acme_admin
+        args: { order_id: 0 }
+        expect: { outcome: invalid_input }
+      - name: order id must be a number
+        dimension: validation
+        as: acme_admin
+        args: { order_id: abc }
+        expect: { outcome: invalid_input }
+
+  - name: list_customer_orders
+    rest: { method: GET, path: "/customers/{customer_id}/orders" }
+    mcp: { tool: list_customer_orders }
+    read_only: true
+    cases:
+      - name: admin lists orders
+        as: acme_admin
+        args: { customer_id: 1 }
+        expect:
+          body: [{ id: 1001 }, { id: 1002 }, { id: 1004 }]
+      - name: status filter
+        dimension: business_logic
+        as: acme_support
+        args: { customer_id: 1, status: processing }
+        expect:
+          body: [{ id: 1002, status: processing, total_cents: 13500 }]
+      - name: anonymous caller is rejected
+        dimension: authentication
+        args: { customer_id: 1 }
+        expect: { outcome: unauthenticated }
+      - name: warehouse may not list orders
+        dimension: authorization
+        as: acme_warehouse
+        args: { customer_id: 1 }
+        expect: { outcome: forbidden }
+      - name: another tenant's customer is hidden
+        dimension: tenant_isolation
+        as: acme_admin
+        args: { customer_id: 3 }
+        expect: { outcome: not_found }
+      - name: limit has an upper bound
+        dimension: validation
+        as: acme_admin
+        args: { customer_id: 1, limit: 1000 }
+        expect: { outcome: invalid_input }
+      - name: unknown status is rejected
+        dimension: validation
+        as: acme_admin
+        args: { customer_id: 1, status: teleported }
+        expect: { outcome: invalid_input }
+
+  - name: check_inventory
+    rest: { method: GET, path: "/inventory/{sku}" }
+    mcp: { tool: check_inventory }
+    read_only: true
+    cases:
+      - name: warehouse checks stock
+        as: acme_warehouse
+        args: { sku: WIDGET-1 }
+        expect:
+          body: { sku: WIDGET-1, on_hand: 50 }
+      - name: fully reserved stock is not available
+        dimension: business_logic
+        as: acme_admin
+        args: { sku: GADGET-7 }
+        expect:
+          body: { on_hand: 5, reserved: 5, available: 0, in_stock: false }
+      - name: anonymous caller is rejected
+        dimension: authentication
+        args: { sku: WIDGET-1 }
+        expect: { outcome: unauthenticated }
+      - name: support may not check stock
+        dimension: authorization
+        as: acme_support
+        args: { sku: CABLE-3 }
+        expect: { outcome: forbidden }
+      - name: each tenant sees its own stock
+        dimension: tenant_isolation
+        as: globex_admin
+        args: { sku: WIDGET-1 }
+        expect: { body: { on_hand: 900 } }
+      - name: unknown sku
+        dimension: error
+        as: acme_admin
+        args: { sku: NOPE-1 }
+        expect: { outcome: not_found }
+      - name: malformed sku
+        dimension: validation
+        as: acme_admin
+        args: { sku: widget }
+        expect: { outcome: invalid_input }
+
+  - name: get_order_status
+    rest: { method: GET, path: "/orders/{order_id}/status" }
+    mcp: { tool: get_order_status }
+    read_only: true
+    cases:
+      - name: warehouse reads a status
+        as: acme_warehouse
+        args: { order_id: 1003 }
+        expect: { body: { order_id: 1003, status: delivered } }
+      - name: anonymous caller is rejected
+        dimension: authentication
+        args: { order_id: 1003 }
+        expect: { outcome: unauthenticated }
+      - name: another tenant's order is hidden
+        dimension: tenant_isolation
+        as: acme_warehouse
+        args: { order_id: 2001 }
+        expect: { outcome: not_found }
+      - name: unknown order
+        dimension: error
+        as: acme_warehouse
+        args: { order_id: 9999 }
+        expect: { outcome: not_found }
+      - name: order id must be positive
+        dimension: validation
+        as: acme_warehouse
+        args: { order_id: -5 }
+        expect: { outcome: invalid_input }

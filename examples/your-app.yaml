@@ -1,0 +1,64 @@
+# A starting point for your own application. Every setting shown here is optional unless noted.
+version: 1 # required
+name: My API # required
+
+target:
+  base_url: ${API_URL:-http://127.0.0.1:8000} # required
+  mcp_url: /mcp # a path below base_url, or an absolute URL
+  openapi_url: /openapi.json
+
+timeout_seconds: 10
+recording: recordings/my-api.json # relative to this file
+
+# Who requests are made as. `anonymous` always exists and sends no credentials.
+# Read credentials from the environment. They are removed from reports and recordings.
+identities:
+  admin: { bearer_token: "${ADMIN_TOKEN}" }
+  viewer: { headers: { X-API-Key: "${VIEWER_KEY}" } }
+  # rest_headers and mcp_headers apply to one interface only.
+
+discovery_identity: admin # reads the OpenAPI document and the tool list
+
+# MCP tool errors are plain text. "not_found: ...", "forbidden: ...", "unauthenticated: ..."
+# and argument validation errors are recognised already; map any others here.
+error_patterns:
+  - { pattern: "does not exist$", outcome: not_found }
+
+normalize: # can also be set per mapping
+  ignore_fields: [request_id, meta.generated_at] # a name at any depth, or a path suffix
+  rename_mcp_fields: { orderId: order_id } # MCP name: REST name
+  ignore_order: false
+  null_equals_missing: true
+  float_tolerance: 0
+
+mappings: # required
+  - name: get_item
+    rest:
+      method: GET
+      path: /items/{item_id}
+      arg_names: { id: item_id } # MCP argument: REST parameter
+      result_path: data # where the result is inside an envelope
+    mcp: { tool: get_item }
+    read_only: true # allows recording and replay
+    cases:
+      - name: admin reads an item
+        as: admin
+        args: { id: 1 }
+        expect: { body: { id: 1 } } # a subset of the response
+      - name: anonymous callers are rejected
+        dimension: authentication
+        args: { id: 1 }
+        expect: { outcome: unauthenticated }
+
+  - name: quote
+    rest:
+      method: POST # arguments become a JSON body
+      path: /quotes
+      query_args: [currency] # except these
+    mcp: { tool: quote }
+    schema_ignore: [trace_id] # arguments that intentionally differ
+    cases:
+      # Without `expect`, the interfaces must agree and neither may crash.
+      - name: same price
+        as: viewer
+        args: { product: widget, units: 3, currency: EUR }

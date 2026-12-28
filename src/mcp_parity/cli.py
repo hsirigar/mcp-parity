@@ -1,0 +1,157 @@
+"""Command line interface.
+
+Exit codes: 0 all checks passed, 1 at least one check failed, 2 the configuration or usage is
+invalid, 3 the application under test could not be reached.
+"""
+
+import asyncio
+import logging
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import click
+from rich.console import Console
+from rich.markup import escape
+
+from mcp_parity import __version__
+from mcp_parity.config import load_config
+from mcp_parity.errors import ConfigError, ParityError, TargetError
+from mcp_parity.models import CheckResult
+from mcp_parity.reporting import html, terminal
+from mcp_parity.runner import Session, run_checks
+from mcp_parity.timemachine import load_recording, record, replay, save_recording
+
+_FILE = click.Path(dir_okay=False, path_type=Path)
+
+
+def _target_options(command: Callable[..., Any]) -> Callable[..., Any]:
+    for option in (
+        click.option("--mcp-url", help="Override target.mcp_url."),
+        click.option("--base-url", help="Override target.base_url."),
+        click.option(
+            "--config", "-c", "config_path", type=_FILE, default="parity.yaml", show_default=True
+        ),
+    ):
+        command = option(command)
+    return command
+
+
+def _report_options(command: Callable[..., Any]) -> Callable[..., Any]:
+    for option in (
+        click.option("--verbose", "-v", is_flag=True, help="List every check, not just failures."),
+        click.option("--html", "html_path", type=_FILE, help="Write a standalone HTML report."),
+        click.option("--json", "json_path", type=_FILE, help="Write a JSON report."),
+    ):
+        command = option(command)
+    return command
+
+
+class _Group(click.Group):
+    """Show expected errors as one message with a meaningful exit code."""
+
+    def invoke(self, ctx: click.Context) -> Any:
+        try:
+            return super().invoke(ctx)
+        except ParityError as exc:
+            Console(stderr=True).print(f"[bold red]error:[/] {escape(str(exc))}")
+            ctx.exit(3 if isinstance(exc, TargetError) else 2)
+
+
+@click.group(cls=_Group)
+@click.version_option(__version__, prog_name="mcp-parity")
+def main() -> None:
+    """Contract tests that keep a REST API and its MCP tools consistent."""
+    # Client libraries log failed requests, which are expected here and reported as results.
+    for name in ("fastmcp", "mcp", "httpx2"):
+        logging.getLogger(name).setLevel(logging.CRITICAL)
+
+
+@main.command()
+@_target_options
+@_report_options
+@click.option("--replay", "with_replay", is_flag=True, help="Also replay the recording.")
+def check(
+    config_path: Path,
+    base_url: str | None,
+    mcp_url: str | None,
+    json_path: Path | None,
+    html_path: Path | None,
+    verbose: bool,
+    with_replay: bool,
+) -> None:
+    """Run the contract against both interfaces."""
+    session = Session(load_config(config_path, base_url=base_url, mcp_url=mcp_url))
+    recording = load_recording(session.config.recording) if with_replay else None
+
+    async def run() -> list[CheckResult]:
+        results = await run_checks(session)
+        return results + (await replay(session, recording) if recording else [])
+
+    _finish(session, "check", run, json_path, html_path, verbose)
+
+
+@main.command(name="record")
+@_target_options
+@click.option("--output", "-o", type=_FILE, help="Override the recording path.")
+def record_command(
+    config_path: Path, base_url: str | None, mcp_url: str | None, output: Path | None
+) -> None:
+    """Record read-only MCP calls and tool schemas as a regression baseline."""
+    session = Session(load_config(config_path, base_url=base_url, mcp_url=mcp_url))
+    recording, skipped = asyncio.run(record(session))
+    path = output or session.config.recording
+    save_recording(recording, path)
+    console = Console()
+    calls, tools = len(recording.calls), len(recording.tools)
+    console.print(f"Recorded {calls} calls to {tools} tools in {escape(str(path))}")
+    for reason in skipped:
+        console.print(f"[yellow]skipped[/] {escape(reason)}")
+
+
+@main.command(name="replay")
+@_target_options
+@_report_options
+@click.option("--recording", "-r", type=_FILE, help="Override the recording path.")
+def replay_command(
+    config_path: Path,
+    base_url: str | None,
+    mcp_url: str | None,
+    json_path: Path | None,
+    html_path: Path | None,
+    verbose: bool,
+    recording: Path | None,
+) -> None:
+    """Replay recorded MCP calls and report what changed."""
+    session = Session(load_config(config_path, base_url=base_url, mcp_url=mcp_url))
+    loaded = load_recording(recording or session.config.recording)
+    _finish(session, "replay", lambda: replay(session, loaded), json_path, html_path, verbose)
+
+
+def _finish(
+    session: Session,
+    command: str,
+    run: Callable[[], Any],
+    json_path: Path | None,
+    html_path: Path | None,
+    verbose: bool,
+) -> None:
+    started = time.perf_counter()
+    report = session.report(command, started, asyncio.run(run()))
+    console = Console()
+    terminal.render(report, console, verbose=verbose)
+    if json_path:
+        _write(json_path, report.model_dump_json(indent=2) + "\n", console)
+    if html_path:
+        _write(html_path, html.render(report), console)
+    raise SystemExit(report.exit_code)
+
+
+def _write(path: Path, text: str, console: Console) -> None:
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError(f"cannot write {path}: {exc.strerror}") from exc
+    console.print(f"[dim]wrote {escape(str(path))}[/dim]")

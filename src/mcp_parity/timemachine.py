@@ -1,0 +1,283 @@
+"""MCP Time Machine: record read-only tool calls and replay them against another version."""
+
+import json
+import re
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from mcp_types import Tool
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from mcp_parity import __version__
+from mcp_parity.compare import MISSING, compare
+from mcp_parity.config import Mapping
+from mcp_parity.errors import ConfigError, TargetError
+from mcp_parity.models import (
+    CheckResult,
+    Dimension,
+    Finding,
+    Kind,
+    Observation,
+    Outcome,
+    Status,
+)
+from mcp_parity.runner import Session, elapsed_ms
+from mcp_parity.schema import compare_tool_versions
+
+_URL = re.compile(r"https?://\S+")
+
+
+class FixtureModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class RecordedCall(FixtureModel):
+    mapping: str
+    name: str
+    tool: str
+    # The name of an identity in the configuration. Its credentials are never stored.
+    identity: str
+    args: dict[str, Any]
+    outcome: Outcome
+    message: str | None = None
+    data: Any = None
+
+    def observation(self) -> Observation:
+        return Observation(outcome=self.outcome, message=self.message, data=self.data)
+
+
+class Recording(FixtureModel):
+    recording_version: Literal[1] = 1
+    toolkit_version: str
+    recorded_at: datetime
+    name: str
+    tools: dict[str, dict[str, Any]]
+    calls: list[RecordedCall]
+
+
+async def record(session: Session) -> tuple[Recording, list[str]]:
+    """Call every read-only case and return a sanitized recording plus what was skipped."""
+    skipped: list[str] = []
+    calls: list[RecordedCall] = []
+    tools = await session.list_tools()
+    recorded_tools: dict[str, dict[str, Any]] = {}
+
+    for mapping in session.config.mappings:
+        tool = tools.get(mapping.mcp.tool)
+        if not mapping.read_only:
+            skipped.append(f"{mapping.name}: not marked 'read_only: true'")
+            continue
+        if tool is None:
+            raise TargetError(f"the MCP server has no tool named '{mapping.mcp.tool}'")
+        if reason := _declared_unsafe(tool):
+            skipped.append(f"{mapping.name}: {reason}")
+            continue
+        recorded_tools[tool.name] = session.redactor.scrub(
+            tool.model_dump(
+                mode="json",
+                by_alias=True,
+                exclude_none=True,
+                include={"name", "description", "input_schema", "output_schema", "annotations"},
+            )
+        )
+        for case in mapping.cases:
+            label = f"{mapping.name}::{case.name}"
+            if session.redactor.scrub(case.args) != case.args:
+                skipped.append(f"{label}: its arguments contain credentials")
+                continue
+            seen = await session.observe_mcp(mapping, case.identity, case.args)
+            if seen.outcome is Outcome.TRANSPORT_ERROR:
+                raise TargetError(f"{label}: {seen.message}")
+            if seen.outcome is Outcome.SERVER_ERROR:
+                skipped.append(f"{label}: a server error is not a useful baseline")
+                continue
+            calls.append(_to_call(session, mapping, case.name, case.identity, case.args, seen))
+    if not calls:
+        raise ConfigError("nothing was recorded:\n  " + "\n  ".join(skipped or ["no cases"]))
+    recording = Recording(
+        toolkit_version=__version__,
+        recorded_at=datetime.now(UTC).replace(microsecond=0),
+        name=session.config.name,
+        tools=recorded_tools,
+        calls=calls,
+    )
+    return recording, skipped
+
+
+def _to_call(
+    session: Session,
+    mapping: Mapping,
+    name: str,
+    identity: str,
+    args: dict[str, Any],
+    seen: Observation,
+) -> RecordedCall:
+    scrub = session.redactor.scrub
+    return RecordedCall(
+        mapping=mapping.name,
+        name=name,
+        tool=mapping.mcp.tool,
+        identity=identity,
+        args=args,
+        outcome=seen.outcome,
+        message=scrub(seen.message),
+        data=scrub(seen.data),
+    )
+
+
+def _declared_unsafe(tool: Tool) -> str | None:
+    """The server's own annotations can veto a tool, but never make one eligible."""
+    hints = tool.annotations
+    if hints and (hints.read_only_hint is False or hints.destructive_hint):
+        return "the server declares this tool is not read-only"
+    return None
+
+
+def save_recording(recording: Recording, path: Path) -> None:
+    text = json.dumps(recording.model_dump(mode="json"), indent=2, ensure_ascii=False)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError(f"cannot write {path}: {exc.strerror}") from exc
+
+
+def load_recording(path: Path) -> Recording:
+    try:
+        recording = Recording.model_validate_json(path.read_text(encoding="utf-8"))
+        for tool in recording.tools.values():
+            Tool.model_validate(tool)
+        return recording
+    except OSError as exc:
+        raise ConfigError(
+            f"cannot read the recording {path}: {exc.strerror}. Run 'mcp-parity record' first."
+        ) from exc
+    except ValidationError as exc:
+        raise ConfigError(
+            f"{path} is not a valid recording ({exc.error_count()} problem(s))"
+        ) from None
+
+
+async def replay(session: Session, recording: Recording) -> list[CheckResult]:
+    """Repeat recorded calls and report changes in schemas, outcomes, and results."""
+    mappings = {mapping.name: mapping for mapping in session.config.mappings}
+    # A recording is a plain file. It must not be able to trigger calls the config forbids.
+    for call in recording.calls:
+        mapping = mappings.get(call.mapping)
+        if mapping is None or mapping.mcp.tool != call.tool or not mapping.read_only:
+            raise ConfigError(
+                f"the recording calls '{call.tool}' for mapping '{call.mapping}', which the "
+                "configuration does not designate as read-only"
+            )
+        # Without its schema, a tool would escape the safety check of its current version.
+        if call.tool not in recording.tools:
+            raise ConfigError(f"the recording has no schema for the tool '{call.tool}'")
+        session.config.identity(call.identity)
+
+    tools = await session.list_tools()
+    results: list[CheckResult] = []
+    unusable: set[str] = set()
+    for mapping in mappings.values():
+        if mapping.read_only and mapping.mcp.tool in recording.tools:
+            old = Tool.model_validate(recording.tools[mapping.mcp.tool])
+            new = tools.get(mapping.mcp.tool)
+            if new is None or _declared_unsafe(new):
+                unusable.add(mapping.mcp.tool)
+            results.append(_replay_schema(mapping, old, new))
+    for call in recording.calls:
+        if call.tool not in unusable:
+            results.append(await _replay_call(session, mappings[call.mapping], call))
+    return results
+
+
+def _replay_schema(mapping: Mapping, old: Tool, new: Tool | None) -> CheckResult:
+    findings: list[Finding] = []
+    notes: list[str] = []
+    if new is None:
+        message = f"Tool '{old.name}' no longer exists. Its recorded calls were not replayed."
+        findings.append(Finding(code="tool_removed", message=message))
+    elif reason := _declared_unsafe(new):
+        message = f"Recorded calls were not replayed: {reason}."
+        findings.append(Finding(code="tool_unsafe", message=message))
+    else:
+        changes = compare_tool_versions(old, new)
+        findings, notes = changes.breaking, changes.compatible
+    return CheckResult(
+        id=f"replay::{mapping.name}::tool schema",
+        mapping=mapping.name,
+        name="tool schema",
+        kind=Kind.REPLAY,
+        dimension=Dimension.REGRESSION,
+        status=Status.FAILED if findings else Status.PASSED,
+        tool=old.name,
+        findings=findings,
+        notes=notes,
+    )
+
+
+async def _replay_call(session: Session, mapping: Mapping, call: RecordedCall) -> CheckResult:
+    started = time.perf_counter()
+    seen = await session.observe_mcp(mapping, call.identity, call.args)
+    # Redact before comparing, because the recorded side was redacted too.
+    seen = seen.model_copy(
+        update={
+            "data": session.redactor.scrub(seen.data),
+            "message": session.redactor.scrub(seen.message),
+        }
+    )
+    findings: list[Finding] = []
+    notes: list[str] = []
+    status = Status.PASSED
+
+    def changed(code: str, message: str, before: Any, after: Any, path: str | None = None) -> None:
+        findings.append(
+            Finding(
+                code=code,
+                message=message,
+                path=path,
+                expected_label="recorded",
+                actual_label="current",
+                expected=None if before is MISSING else before,
+                actual=None if after is MISSING else after,
+            )
+        )
+
+    if seen.outcome is Outcome.TRANSPORT_ERROR:
+        status = Status.ERROR
+        findings.append(Finding(code="transport", message=f"MCP did not answer: {seen.message}"))
+    elif seen.outcome is not call.outcome:
+        message = f"The outcome changed from '{call.outcome}' to '{seen.outcome}'."
+        before = call.message or call.data
+        changed("outcome_change", message, before, seen.message or seen.data)
+    elif seen.outcome is Outcome.SUCCESS:
+        options = session.config.normalize_for(mapping)
+        for item in compare(call.data, seen.data, options):
+            message = f"'{item.path}' {item.message}."
+            changed("output_change", message, item.expected, item.actual, item.path)
+    elif _comparable(call.message) != _comparable(seen.message):
+        notes.append(f"The error text changed from {call.message!r} to {seen.message!r}.")
+    if findings and status is Status.PASSED:
+        status = Status.FAILED
+    return CheckResult(
+        id=f"replay::{call.mapping}::{call.name}",
+        mapping=call.mapping,
+        name=call.name,
+        kind=Kind.REPLAY,
+        dimension=Dimension.REGRESSION,
+        status=status,
+        tool=call.tool,
+        identity=call.identity,
+        args=call.args,
+        recorded=call.observation(),
+        mcp=seen,
+        findings=findings,
+        notes=notes,
+        duration_ms=elapsed_ms(started),
+    )
+
+
+def _comparable(message: str | None) -> str:
+    """Ignore links: pydantic puts its own version number in them."""
+    return _URL.sub("", message or "").strip()

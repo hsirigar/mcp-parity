@@ -1,0 +1,764 @@
+{
+  "recording_version": 1,
+  "toolkit_version": "0.1.0",
+  "recorded_at": "2026-12-28T14:54:57Z",
+  "name": "Demo Orders",
+  "tools": {
+    "get_order": {
+      "name": "get_order",
+      "description": "Fetch one order, including its items and totals.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "order_id"
+        ]
+      },
+      "outputSchema": {
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "customer_id": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "processing",
+              "shipped",
+              "delivered",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "total_cents": {
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "tenant_id": {
+            "type": "string"
+          },
+          "items": {
+            "items": {
+              "properties": {
+                "sku": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "integer"
+                },
+                "unit_price_cents": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "sku",
+                "quantity",
+                "unit_price_cents"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "subtotal_cents": {
+            "type": "integer"
+          },
+          "discount_cents": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "customer_id",
+          "status",
+          "total_cents",
+          "created_at",
+          "tenant_id",
+          "items",
+          "subtotal_cents",
+          "discount_cents"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    "list_customer_orders": {
+      "name": "list_customer_orders",
+      "description": "List a customer's orders, optionally filtered by status.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "customer_id": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "processing",
+                  "shipped",
+                  "delivered",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "limit": {
+            "default": 10,
+            "maximum": 50,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "customer_id"
+        ]
+      },
+      "outputSchema": {
+        "properties": {
+          "result": {
+            "items": {
+              "properties": {
+                "id": {
+                  "type": "integer"
+                },
+                "customer_id": {
+                  "type": "integer"
+                },
+                "status": {
+                  "enum": [
+                    "processing",
+                    "shipped",
+                    "delivered",
+                    "cancelled"
+                  ],
+                  "type": "string"
+                },
+                "total_cents": {
+                  "type": "integer"
+                },
+                "created_at": {
+                  "format": "date-time",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "customer_id",
+                "status",
+                "total_cents",
+                "created_at"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "type": "object",
+        "x-fastmcp-wrap-result": true
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    "check_inventory": {
+      "name": "check_inventory",
+      "description": "Check how many units of a SKU are available to sell.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "sku": {
+            "pattern": "^[A-Z]+-[0-9]+$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "sku"
+        ]
+      },
+      "outputSchema": {
+        "properties": {
+          "sku": {
+            "type": "string"
+          },
+          "on_hand": {
+            "type": "integer"
+          },
+          "reserved": {
+            "type": "integer"
+          },
+          "available": {
+            "type": "integer"
+          },
+          "in_stock": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sku",
+          "on_hand",
+          "reserved",
+          "available",
+          "in_stock"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    },
+    "get_order_status": {
+      "name": "get_order_status",
+      "description": "Get the fulfilment status of an order.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "order_id": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "order_id"
+        ]
+      },
+      "outputSchema": {
+        "properties": {
+          "order_id": {
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "processing",
+              "shipped",
+              "delivered",
+              "cancelled"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id",
+          "status"
+        ],
+        "type": "object"
+      },
+      "annotations": {
+        "readOnlyHint": true
+      }
+    }
+  },
+  "calls": [
+    {
+      "mapping": "get_order",
+      "name": "admin reads an order",
+      "tool": "get_order",
+      "identity": "acme_admin",
+      "args": {
+        "order_id": 1001
+      },
+      "outcome": "success",
+      "message": null,
+      "data": {
+        "id": 1001,
+        "customer_id": 1,
+        "status": "shipped",
+        "total_cents": 7499,
+        "created_at": "2026-11-02T09:30:00+00:00",
+        "tenant_id": "acme",
+        "items": [
+          {
+            "sku": "GADGET-7",
+            "quantity": 1,
+            "unit_price_cents": 4999
+          },
+          {
+            "sku": "WIDGET-1",
+            "quantity": 2,
+            "unit_price_cents": 1250
+          }
+        ],
+        "subtotal_cents": 7499,
+        "discount_cents": 0
+      }
+    },
+    {
+      "mapping": "get_order",
+      "name": "volume discount applies from 10 units",
+      "tool": "get_order",
+      "identity": "acme_admin",
+      "args": {
+        "order_id": 1002
+      },
+      "outcome": "success",
+      "message": null,
+      "data": {
+        "id": 1002,
+        "customer_id": 1,
+        "status": "processing",
+        "total_cents": 13500,
+        "created_at": "2026-11-20T14:05:00+00:00",
+        "tenant_id": "acme",
+        "items": [
+          {
+            "sku": "WIDGET-1",
+            "quantity": 12,
+            "unit_price_cents": 1250
+          }
+        ],
+        "subtotal_cents": 15000,
+        "discount_cents": 1500
+      }
+    },
+    {
+      "mapping": "get_order",
+      "name": "anonymous caller is rejected",
+      "tool": "get_order",
+      "identity": "anonymous",
+      "args": {
+        "order_id": 1001
+      },
+      "outcome": "unauthenticated",
+      "message": "the MCP endpoint answered HTTP 401",
+      "data": null
+    },
+    {
+      "mapping": "get_order",
+      "name": "invalid token is rejected",
+      "tool": "get_order",
+      "identity": "invalid_token",
+      "args": {
+        "order_id": 1001
+      },
+      "outcome": "unauthenticated",
+      "message": "the MCP endpoint answered HTTP 401",
+      "data": null
+    },
+    {
+      "mapping": "get_order",
+      "name": "support may read orders",
+      "tool": "get_order",
+      "identity": "acme_support",
+      "args": {
+        "order_id": 1001
+      },
+      "outcome": "success",
+      "message": null,
+      "data": {
+        "id": 1001,
+        "customer_id": 1,
+        "status": "shipped",
+        "total_cents": 7499,
+        "created_at": "2026-11-02T09:30:00+00:00",
+        "tenant_id": "acme",
+        "items": [
+          {
+            "sku": "GADGET-7",
+            "quantity": 1,
+            "unit_price_cents": 4999
+          },
+          {
+            "sku": "WIDGET-1",
+            "quantity": 2,
+            "unit_price_cents": 1250
+          }
+        ],
+        "subtotal_cents": 7499,
+        "discount_cents": 0
+      }
+    },
+    {
+      "mapping": "get_order",
+      "name": "warehouse may not read order details",
+      "tool": "get_order",
+      "identity": "acme_warehouse",
+      "args": {
+        "order_id": 1001
+      },
+      "outcome": "forbidden",
+      "message": "forbidden: role 'warehouse' lacks 'orders:read'",
+      "data": null
+    },
+    {
+      "mapping": "get_order",
+      "name": "another tenant's order is hidden",
+      "tool": "get_order",
+      "identity": "acme_admin",
+      "args": {
+        "order_id": 2001
+      },
+      "outcome": "not_found",
+      "message": "not_found: order 2001 not found",
+      "data": null
+    },
+    {
+      "mapping": "get_order",
+      "name": "the owning tenant can read it",
+      "tool": "get_order",
+      "identity": "globex_admin",
+      "args": {
+        "order_id": 2001
+      },
+      "outcome": "success",
+      "message": null,
+      "data": {
+        "id": 2001,
+        "customer_id": 3,
+        "status": "processing",
+        "total_cents": 3300,
+        "created_at": "2026-12-05T11:20:00+00:00",
+        "tenant_id": "globex",
+        "items": [
+          {
+            "sku": "WIDGET-1",
+            "quantity": 3,
+            "unit_price_cents": 1100
+          }
+        ],
+        "subtotal_cents": 3300,
+        "discount_cents": 0
+      }
+    },
+    {
+      "mapping": "get_order",
+      "name": "unknown order",
+      "tool": "get_order",
+      "identity": "acme_admin",
+      "args": {
+        "order_id": 9999
+      },
+      "outcome": "not_found",
+      "message": "not_found: order 9999 not found",
+      "data": null
+    },
+    {
+      "mapping": "get_order",
+      "name": "order id must be positive",
+      "tool": "get_order",
+      "identity": "acme_admin",
+      "args": {
+        "order_id": 0
+      },
+      "outcome": "invalid_input",
+      "message": "1 validation error for call[get_order]\norder_id\n  Input should be greater than or equal to 1 [type=greater_than_equal, input_value=0, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than_equal",
+      "data": null
+    },
+    {
+      "mapping": "get_order",
+      "name": "order id must be a number",
+      "tool": "get_order",
+      "identity": "acme_admin",
+      "args": {
+        "order_id": "abc"
+      },
+      "outcome": "invalid_input",
+      "message": "1 validation error for call[get_order]\norder_id\n  Input should be a valid integer, unable to parse string as an integer [type=int_parsing, input_value='abc', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/int_parsing",
+      "data": null
+    },
+    {
+      "mapping": "list_customer_orders",
+      "name": "admin lists orders",
+      "tool": "list_customer_orders",
+      "identity": "acme_admin",
+      "args": {
+        "customer_id": 1
+      },
+      "outcome": "success",
+      "message": null,
+      "data": [
+        {
+          "id": 1001,
+          "customer_id": 1,
+          "status": "shipped",
+          "total_cents": 7499,
+          "created_at": "2026-11-02T09:30:00+00:00"
+        },
+        {
+          "id": 1002,
+          "customer_id": 1,
+          "status": "processing",
+          "total_cents": 13500,
+          "created_at": "2026-11-20T14:05:00+00:00"
+        },
+        {
+          "id": 1004,
+          "customer_id": 1,
+          "status": "cancelled",
+          "total_cents": 1250,
+          "created_at": "2026-12-01T16:45:00+00:00"
+        }
+      ]
+    },
+    {
+      "mapping": "list_customer_orders",
+      "name": "status filter",
+      "tool": "list_customer_orders",
+      "identity": "acme_support",
+      "args": {
+        "customer_id": 1,
+        "status": "processing"
+      },
+      "outcome": "success",
+      "message": null,
+      "data": [
+        {
+          "id": 1002,
+          "customer_id": 1,
+          "status": "processing",
+          "total_cents": 13500,
+          "created_at": "2026-11-20T14:05:00+00:00"
+        }
+      ]
+    },
+    {
+      "mapping": "list_customer_orders",
+      "name": "anonymous caller is rejected",
+      "tool": "list_customer_orders",
+      "identity": "anonymous",
+      "args": {
+        "customer_id": 1
+      },
+      "outcome": "unauthenticated",
+      "message": "the MCP endpoint answered HTTP 401",
+      "data": null
+    },
+    {
+      "mapping": "list_customer_orders",
+      "name": "warehouse may not list orders",
+      "tool": "list_customer_orders",
+      "identity": "acme_warehouse",
+      "args": {
+        "customer_id": 1
+      },
+      "outcome": "forbidden",
+      "message": "forbidden: role 'warehouse' lacks 'orders:read'",
+      "data": null
+    },
+    {
+      "mapping": "list_customer_orders",
+      "name": "another tenant's customer is hidden",
+      "tool": "list_customer_orders",
+      "identity": "acme_admin",
+      "args": {
+        "customer_id": 3
+      },
+      "outcome": "not_found",
+      "message": "not_found: customer 3 not found",
+      "data": null
+    },
+    {
+      "mapping": "list_customer_orders",
+      "name": "limit has an upper bound",
+      "tool": "list_customer_orders",
+      "identity": "acme_admin",
+      "args": {
+        "customer_id": 1,
+        "limit": 1000
+      },
+      "outcome": "invalid_input",
+      "message": "1 validation error for call[list_customer_orders]\nlimit\n  Input should be less than or equal to 50 [type=less_than_equal, input_value=1000, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/less_than_equal",
+      "data": null
+    },
+    {
+      "mapping": "list_customer_orders",
+      "name": "unknown status is rejected",
+      "tool": "list_customer_orders",
+      "identity": "acme_admin",
+      "args": {
+        "customer_id": 1,
+        "status": "teleported"
+      },
+      "outcome": "invalid_input",
+      "message": "1 validation error for call[list_customer_orders]\nstatus\n  Input should be 'processing', 'shipped', 'delivered' or 'cancelled' [type=literal_error, input_value='teleported', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/literal_error",
+      "data": null
+    },
+    {
+      "mapping": "check_inventory",
+      "name": "warehouse checks stock",
+      "tool": "check_inventory",
+      "identity": "acme_warehouse",
+      "args": {
+        "sku": "WIDGET-1"
+      },
+      "outcome": "success",
+      "message": null,
+      "data": {
+        "sku": "WIDGET-1",
+        "on_hand": 50,
+        "reserved": 12,
+        "available": 38,
+        "in_stock": true
+      }
+    },
+    {
+      "mapping": "check_inventory",
+      "name": "fully reserved stock is not available",
+      "tool": "check_inventory",
+      "identity": "acme_admin",
+      "args": {
+        "sku": "GADGET-7"
+      },
+      "outcome": "success",
+      "message": null,
+      "data": {
+        "sku": "GADGET-7",
+        "on_hand": 5,
+        "reserved": 5,
+        "available": 0,
+        "in_stock": false
+      }
+    },
+    {
+      "mapping": "check_inventory",
+      "name": "anonymous caller is rejected",
+      "tool": "check_inventory",
+      "identity": "anonymous",
+      "args": {
+        "sku": "WIDGET-1"
+      },
+      "outcome": "unauthenticated",
+      "message": "the MCP endpoint answered HTTP 401",
+      "data": null
+    },
+    {
+      "mapping": "check_inventory",
+      "name": "support may not check stock",
+      "tool": "check_inventory",
+      "identity": "acme_support",
+      "args": {
+        "sku": "CABLE-3"
+      },
+      "outcome": "forbidden",
+      "message": "forbidden: role 'support' lacks 'inventory:read'",
+      "data": null
+    },
+    {
+      "mapping": "check_inventory",
+      "name": "each tenant sees its own stock",
+      "tool": "check_inventory",
+      "identity": "globex_admin",
+      "args": {
+        "sku": "WIDGET-1"
+      },
+      "outcome": "success",
+      "message": null,
+      "data": {
+        "sku": "WIDGET-1",
+        "on_hand": 900,
+        "reserved": 0,
+        "available": 900,
+        "in_stock": true
+      }
+    },
+    {
+      "mapping": "check_inventory",
+      "name": "unknown sku",
+      "tool": "check_inventory",
+      "identity": "acme_admin",
+      "args": {
+        "sku": "NOPE-1"
+      },
+      "outcome": "not_found",
+      "message": "not_found: sku NOPE-1 not found",
+      "data": null
+    },
+    {
+      "mapping": "check_inventory",
+      "name": "malformed sku",
+      "tool": "check_inventory",
+      "identity": "acme_admin",
+      "args": {
+        "sku": "widget"
+      },
+      "outcome": "invalid_input",
+      "message": "1 validation error for call[check_inventory]\nsku\n  String should match pattern '^[A-Z]+-[0-9]+$' [type=string_pattern_mismatch, input_value='widget', input_type=str]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_pattern_mismatch",
+      "data": null
+    },
+    {
+      "mapping": "get_order_status",
+      "name": "warehouse reads a status",
+      "tool": "get_order_status",
+      "identity": "acme_warehouse",
+      "args": {
+        "order_id": 1003
+      },
+      "outcome": "success",
+      "message": null,
+      "data": {
+        "order_id": 1003,
+        "status": "delivered"
+      }
+    },
+    {
+      "mapping": "get_order_status",
+      "name": "anonymous caller is rejected",
+      "tool": "get_order_status",
+      "identity": "anonymous",
+      "args": {
+        "order_id": 1003
+      },
+      "outcome": "unauthenticated",
+      "message": "the MCP endpoint answered HTTP 401",
+      "data": null
+    },
+    {
+      "mapping": "get_order_status",
+      "name": "another tenant's order is hidden",
+      "tool": "get_order_status",
+      "identity": "acme_warehouse",
+      "args": {
+        "order_id": 2001
+      },
+      "outcome": "not_found",
+      "message": "not_found: order 2001 not found",
+      "data": null
+    },
+    {
+      "mapping": "get_order_status",
+      "name": "unknown order",
+      "tool": "get_order_status",
+      "identity": "acme_warehouse",
+      "args": {
+        "order_id": 9999
+      },
+      "outcome": "not_found",
+      "message": "not_found: order 9999 not found",
+      "data": null
+    },
+    {
+      "mapping": "get_order_status",
+      "name": "order id must be positive",
+      "tool": "get_order_status",
+      "identity": "acme_warehouse",
+      "args": {
+        "order_id": -5
+      },
+      "outcome": "invalid_input",
+      "message": "1 validation error for call[get_order_status]\norder_id\n  Input should be greater than or equal to 1 [type=greater_than_equal, input_value=-5, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/greater_than_equal",
+      "data": null
+    }
+  ]
+}

@@ -1,0 +1,286 @@
+"""Execute contract cases through both interfaces and judge the answers."""
+
+import time
+from datetime import UTC, datetime
+from typing import Any
+
+from mcp_types import Tool
+
+from mcp_parity import __version__
+from mcp_parity.compare import MISSING, compare
+from mcp_parity.config import Case, Expectation, Mapping, Normalize, ParityConfig
+from mcp_parity.errors import ConfigError, TargetError
+from mcp_parity.mcp_client import McpClient
+from mcp_parity.models import (
+    CheckResult,
+    Dimension,
+    Finding,
+    Kind,
+    Observation,
+    Outcome,
+    Report,
+    Status,
+)
+from mcp_parity.normalize import observe_mcp, observe_rest
+from mcp_parity.redact import Redactor, safe_url
+from mcp_parity.rest_client import RestClient
+from mcp_parity.schema import compare_with_operation, find_operation
+
+_MASKED = (
+    "FastMCP masks every exception except ToolError, including FastAPI's HTTPException. "
+    "Raise ToolError with a message such as 'not_found: ...'."
+)
+_UNCLASSIFIED = "Add an entry to 'error_patterns' so this message maps to an outcome."
+_OPEN_MCP = (
+    "FastAPI dependencies do not protect MCP tools. Pass a FastMCP provider to app.mcp(auth=...), "
+    "and enforce roles and tenants in code that both interfaces share."
+)
+_SECURITY = {Dimension.AUTHENTICATION, Dimension.AUTHORIZATION, Dimension.TENANT_ISOLATION}
+
+
+class Session:
+    """A configuration together with the clients that act on it."""
+
+    def __init__(self, config: ParityConfig) -> None:
+        self.config = config
+        self.rest = RestClient(config.target.base_url, config.timeout_seconds)
+        self.mcp = McpClient(config.target.resolved_mcp_url, config.timeout_seconds)
+        self.redactor = Redactor(config)
+
+    async def list_tools(self) -> dict[str, Tool]:
+        identity = self.config.identity(self.config.discovery_identity)
+        return await self.mcp.list_tools(identity.for_mcp())
+
+    async def observe_rest(self, mapping: Mapping, case: Case) -> Observation:
+        headers = self.config.identity(case.identity).for_rest()
+        reply = await self.rest.call(mapping.rest, case.args, headers)
+        return observe_rest(reply, mapping.rest)
+
+    async def observe_mcp(
+        self, mapping: Mapping, identity: str, args: dict[str, Any]
+    ) -> Observation:
+        headers = self.config.identity(identity).for_mcp()
+        reply = await self.mcp.call(mapping.mcp.tool, args, headers)
+        rename = self.config.normalize_for(mapping).rename_mcp_fields
+        return observe_mcp(reply, mapping.mcp, self.config.error_patterns, rename)
+
+    def report(self, command: str, started: float, results: list[CheckResult]) -> Report:
+        """Build the report. Everything in it has been redacted."""
+        if not results:
+            raise ConfigError("there is nothing to run: no mapping has cases or schema checks")
+        return Report(
+            toolkit_version=__version__,
+            name=self.config.name,
+            command=command,
+            generated_at=datetime.now(UTC),
+            duration_ms=elapsed_ms(started),
+            rest_url=safe_url(self.config.target.base_url),
+            mcp_url=safe_url(self.config.target.resolved_mcp_url),
+            results=[
+                CheckResult.model_validate(self.redactor.scrub(result.model_dump(mode="json")))
+                for result in results
+            ],
+        )
+
+
+def elapsed_ms(started: float) -> float:
+    return round((time.perf_counter() - started) * 1000, 1)
+
+
+async def run_checks(session: Session) -> list[CheckResult]:
+    results = await check_schemas(session)
+    for mapping in session.config.mappings:
+        for case in mapping.cases:
+            results.append(await run_case(session, mapping, case))
+    return results
+
+
+async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResult:
+    started = time.perf_counter()
+    rest = await session.observe_rest(mapping, case)
+    mcp = await session.observe_mcp(mapping, case.identity, case.args)
+    options = session.config.normalize_for(mapping)
+    findings = judge(case, rest, mcp, options)
+    unreachable = Outcome.TRANSPORT_ERROR in (rest.outcome, mcp.outcome)
+    return CheckResult(
+        id=f"{mapping.name}::{case.name}",
+        mapping=mapping.name,
+        name=case.name,
+        kind=Kind.CONTRACT,
+        dimension=case.dimension,
+        status=Status.ERROR if unreachable else Status.FAILED if findings else Status.PASSED,
+        tool=mapping.mcp.tool,
+        endpoint=str(mapping.rest),
+        identity=case.identity,
+        args=case.args,
+        expected=case.expect.model_dump(mode="json") if case.expect else None,
+        rest=rest,
+        mcp=mcp,
+        findings=findings,
+        duration_ms=elapsed_ms(started),
+    )
+
+
+def judge(case: Case, rest: Observation, mcp: Observation, options: Normalize) -> list[Finding]:
+    """Check each interface against the expectation, then the interfaces against each other."""
+    unreachable = [
+        Finding(code="transport", message=f"{name} did not answer: {seen.message}")
+        for name, seen in (("REST", rest), ("MCP", mcp))
+        if seen.outcome is Outcome.TRANSPORT_ERROR
+    ]
+    if unreachable:
+        return unreachable
+
+    findings = [
+        *_judge_interface("REST", rest, case, options),
+        *_judge_interface("MCP", mcp, case, options),
+    ]
+    if rest.outcome is not mcp.outcome:
+        findings.append(
+            Finding(
+                code="parity_outcome",
+                message=f"REST answered '{rest.outcome}' but MCP answered '{mcp.outcome}'.",
+                expected_label="REST",
+                actual_label="MCP",
+                expected=rest.outcome,
+                actual=mcp.outcome,
+            )
+        )
+    elif rest.outcome is Outcome.SUCCESS:
+        already_reported = {finding.path for finding in findings if finding.code == "body"}
+        findings += [
+            Finding(
+                code="parity_data",
+                message=f"In the MCP response, '{difference.path}' {difference.message}.",
+                path=difference.path,
+                expected_label="REST",
+                actual_label="MCP",
+                expected=_plain(difference.expected),
+                actual=_plain(difference.actual),
+            )
+            for difference in compare(rest.data, mcp.data, options)
+            if difference.path not in already_reported
+        ]
+    if case.expect and rest.outcome is mcp.outcome and rest.outcome not in case.expect.outcome:
+        findings.append(
+            Finding(
+                code="agreed_but_wrong",
+                message=f"REST and MCP agree on '{rest.outcome}', but the contract says that is "
+                "wrong. Comparing the interfaces with each other would not have revealed this.",
+            )
+        )
+    return findings
+
+
+def _judge_interface(name: str, seen: Observation, case: Case, options: Normalize) -> list[Finding]:
+    expect = case.expect
+    if expect is None:
+        # Without an expectation the interfaces only have to agree, but not on a crash.
+        if seen.outcome in (Outcome.SERVER_ERROR, Outcome.UNCLASSIFIED_ERROR):
+            message = f"{name} answered '{seen.outcome}': {seen.message}"
+            return [Finding(code="outcome", message=message, hint=_hint(name, seen, case))]
+        return []
+
+    findings: list[Finding] = []
+    if seen.outcome not in expect.outcome:
+        allowed = " or ".join(f"'{outcome}'" for outcome in expect.outcome)
+        findings.append(
+            Finding(
+                code="outcome",
+                message=f"{name} answered '{seen.outcome}' instead of {allowed}.",
+                actual_label=name,
+                expected=[str(outcome) for outcome in expect.outcome],
+                actual=str(seen.outcome),
+                hint=_hint(name, seen, case),
+            )
+        )
+    elif seen.outcome is Outcome.SUCCESS and expect.body is not None:
+        findings += _judge_body(name, seen, expect, options)
+    findings += [
+        Finding(
+            code="forbidden_content",
+            message=f"The {name} response contains '{text}', which must not appear.",
+        )
+        for text in expect.must_not_contain
+        if text in seen.raw
+    ]
+    return findings
+
+
+def _judge_body(
+    name: str, seen: Observation, expect: Expectation, options: Normalize
+) -> list[Finding]:
+    # An explicitly expected field is checked even if it is ignored for parity.
+    options = options.model_copy(update={"ignore_fields": []})
+    return [
+        Finding(
+            code="body",
+            message=f"In the {name} response, '{difference.path}' {difference.message}.",
+            path=difference.path,
+            actual_label=name,
+            expected=_plain(difference.expected),
+            actual=_plain(difference.actual),
+        )
+        for difference in compare(expect.body, seen.data, options, subset=True)
+    ]
+
+
+def _hint(name: str, seen: Observation, case: Case) -> str | None:
+    if name != "MCP":
+        return None
+    if seen.outcome is Outcome.SUCCESS and case.dimension in _SECURITY:
+        return _OPEN_MCP
+    if seen.outcome is Outcome.SERVER_ERROR:
+        return _MASKED
+    return _UNCLASSIFIED if seen.outcome is Outcome.UNCLASSIFIED_ERROR else None
+
+
+def _plain(value: Any) -> Any:
+    return None if value is MISSING else value
+
+
+async def check_schemas(session: Session) -> list[CheckResult]:
+    """Compare each tool's declared schema with the OpenAPI operation it is mapped to."""
+    mappings = [mapping for mapping in session.config.mappings if mapping.check_schema]
+    if not mappings:
+        return []
+    target = session.config.target
+    identity = session.config.identity(session.config.discovery_identity)
+    try:
+        tools = await session.list_tools()
+        openapi = await session.rest.fetch_openapi(target.resolved_openapi_url, identity.for_rest())
+    except TargetError as exc:
+        finding = Finding(code="transport", message=str(exc))
+        return [_schema_result(mapping, Status.ERROR, [finding]) for mapping in mappings]
+
+    results = []
+    for mapping in mappings:
+        operation = find_operation(openapi, mapping.rest)
+        tool = tools.get(mapping.mcp.tool)
+        if operation is None:
+            message = f"The OpenAPI document does not describe {mapping.rest}."
+            findings = [Finding(code="unknown_operation", message=message)]
+        elif tool is None:
+            message = f"The MCP server has no tool named '{mapping.mcp.tool}'."
+            available = sorted(tools)
+            findings = [Finding(code="unknown_tool", message=message, actual=available)]
+        else:
+            options = session.config.normalize_for(mapping)
+            findings = compare_with_operation(openapi, operation, tool, mapping, options)
+        status = Status.FAILED if findings else Status.PASSED
+        results.append(_schema_result(mapping, status, findings))
+    return results
+
+
+def _schema_result(mapping: Mapping, status: Status, findings: list[Finding]) -> CheckResult:
+    return CheckResult(
+        id=f"{mapping.name}::tool schema matches OpenAPI",
+        mapping=mapping.name,
+        name="tool schema matches OpenAPI",
+        kind=Kind.SCHEMA,
+        dimension=Dimension.SCHEMA,
+        status=status,
+        tool=mapping.mcp.tool,
+        endpoint=str(mapping.rest),
+        findings=findings,
+    )

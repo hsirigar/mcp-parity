@@ -1,0 +1,82 @@
+import pytest
+import yaml
+
+from mcp_parity.config import load_config
+from mcp_parity.errors import ConfigError
+from tests.conftest import CONTRACT
+
+
+def write(tmp_path, *, case=None, **top):
+    config = {
+        "version": 1,
+        "name": "t",
+        "target": {"base_url": "http://localhost:1"},
+        "mappings": [
+            {
+                "name": "m",
+                "rest": {"path": "/orders/{id}"},
+                "mcp": {"tool": "t"},
+                "cases": [{"name": "c", "args": {"id": 1}} | (case or {})],
+            }
+        ],
+    } | top
+    path = tmp_path / "parity.yaml"
+    path.write_text(yaml.safe_dump(config))
+    return path
+
+
+def test_the_example_contract_is_valid():
+    config = load_config(CONTRACT, environ={})
+    assert config.target.resolved_mcp_url == "http://127.0.0.1:8002/mcp"
+    assert config.recording == CONTRACT.parent / "recordings/demo-orders.json"
+
+
+@pytest.mark.parametrize("dimension", ["authentication", "authorization", "tenant_isolation"])
+def test_security_cases_must_state_the_correct_decision(tmp_path, dimension):
+    with pytest.raises(ConfigError, match="can agree on the wrong decision"):
+        load_config(write(tmp_path, case={"dimension": dimension}))
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"case": {"as": "nobody"}}, "undefined identities"),
+        ({"case": {"args": {}}}, "no argument for path parameter"),
+        ({"case": {"expcet": {}}}, "Extra inputs"),
+        ({"case": {"expect": {"outcome": "nope"}}}, "Input should be"),
+        ({"case": {"expect": {"outcome": "transport_error"}}}, "cannot be an expected outcome"),
+        ({"case": {"dimension": "schema"}}, "generated, not written"),
+        ({"target": {"base_url": "localhost"}}, "absolute http"),
+        ({"error_patterns": [{"pattern": "(", "outcome": "forbidden"}]}, "invalid regular"),
+        ({"mappings": []}, "at least 1 item"),
+    ],
+)
+def test_mistakes_are_reported(tmp_path, changes, message):
+    with pytest.raises(ConfigError, match=message):
+        load_config(write(tmp_path, **changes))
+
+
+def test_environment_variables(tmp_path):
+    path = write(tmp_path, identities={"a": {"bearer_token": "${TOKEN}"}})
+    assert load_config(path, environ={"TOKEN": "s"}).identities["a"].bearer_token == "s"
+    with pytest.raises(ConfigError, match="TOKEN is not set"):
+        load_config(path, environ={})
+
+
+def test_errors_do_not_reveal_credentials(tmp_path):
+    path = write(tmp_path, identities={"a": {"bearer_tokn": "super-secret-value"}})
+    with pytest.raises(ConfigError) as caught:
+        load_config(path)
+    assert "super-secret-value" not in str(caught.value)
+    assert "super-secret-value" not in repr(
+        load_config(write(tmp_path, identities={"a": {"bearer_token": "super-secret-value"}}))
+    )
+
+
+def test_mapping_normalization_extends_the_global_settings(tmp_path):
+    path = write(tmp_path, normalize={"ignore_fields": ["a"], "ignore_order": True})
+    config = load_config(path)
+    config.mappings[0].normalize.ignore_fields = ["b"]
+    merged = config.normalize_for(config.mappings[0])
+    assert merged.ignore_fields == ["a", "b"]
+    assert merged.ignore_order is True

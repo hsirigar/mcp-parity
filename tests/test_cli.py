@@ -1,0 +1,119 @@
+"""The installed command: exit codes and consistent reports."""
+
+import json
+import re
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from mcp_parity.models import CheckResult, Dimension, Kind, Observation, Outcome, Report, Status
+from mcp_parity.reporting import html
+from tests.conftest import CONTRACT
+
+COMMAND = str(Path(sys.executable).parent / "mcp-parity")
+
+
+def run(*args):
+    return subprocess.run(
+        [COMMAND, *map(str, args)], capture_output=True, text=True, encoding="utf-8", timeout=60
+    )
+
+
+def test_passing_contract_exits_with_0(fixed_url):
+    result = run("check", "--config", CONTRACT, "--base-url", fixed_url)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "34 checks: 34 passed, 0 failed" in result.stdout
+
+
+def test_failing_contract_exits_with_1_and_all_reports_agree(broken_url, tmp_path):
+    json_path, html_path = tmp_path / "out/report.json", tmp_path / "out/report.html"
+    result = run(
+        *("check", "--config", CONTRACT, "--base-url", broken_url, "--replay"),
+        *("--json", json_path, "--html", html_path),
+    )
+    assert result.returncode == 1
+
+    report = json.loads(json_path.read_text())
+    summary = report["summary"]
+    statuses = [item["status"] for item in report["results"]]
+    assert summary["total"] == len(statuses) == 68
+    assert summary["failed"] == statuses.count("failed") > 16
+
+    page = html_path.read_text(encoding="utf-8")
+    for key in ("total", "passed", "failed"):
+        assert re.search(rf'id="{key}">(\d+)<', page)[1] == str(summary[key])
+    counts = f"{summary['passed']} passed, {summary['failed']} failed"
+    assert f"68 checks: {counts}" in result.stdout
+    for item in report["results"]:
+        if item["status"] == "failed":
+            assert f"FAIL {item['id']}" in result.stdout
+
+    assert "http" not in re.sub(r"http://127\.0\.0\.1:\d+", "", page).split("</head>")[0]
+    for output in (result.stdout, json_path.read_text(), page):
+        assert "demo-acme-admin" not in output
+
+
+def test_record_then_replay(fixed_url, regressed_url, tmp_path):
+    path = tmp_path / "recording.json"
+    recorded = run("record", "--config", CONTRACT, "--base-url", fixed_url, "--output", path)
+    assert recorded.returncode == 0, recorded.stderr
+    arguments = ("replay", "--config", CONTRACT, "--recording", path, "--base-url")
+    assert run(*arguments, fixed_url).returncode == 0
+    assert run(*arguments, regressed_url).returncode == 1
+
+
+def test_invalid_configuration_exits_with_2(tmp_path):
+    path = tmp_path / "parity.yaml"
+    path.write_text("version: 1")
+    result = run("check", "--config", path)
+    assert result.returncode == 2
+    assert "not a valid configuration" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize("command", ["check", "record", "replay"])
+def test_unreachable_target_exits_with_3(command):
+    result = run(command, "--config", CONTRACT, "--base-url", "http://127.0.0.1:1")
+    assert result.returncode == 3
+    assert "Traceback" not in result.stderr
+
+
+def test_html_escapes_responses():
+    hostile = "<script>alert(1)</script>"
+    seen = Observation(outcome=Outcome.SUCCESS, data={"x": hostile}, message=hostile)
+    result = CheckResult(
+        id=hostile,
+        mapping=hostile,
+        name=hostile,
+        kind=Kind.CONTRACT,
+        dimension=Dimension.RESPONSE,
+        status=Status.PASSED,
+        tool=hostile,
+        rest=seen,
+        mcp=seen,
+    )
+    report = Report(
+        toolkit_version="0",
+        name=hostile,
+        command="check",
+        generated_at=datetime.now(UTC),
+        duration_ms=1,
+        rest_url="http://x",
+        mcp_url="http://x/mcp",
+        results=[result],
+    )
+    assert "<script" not in html.render(report)
+
+
+def test_the_full_matrix_fits_an_80_column_terminal(fixed_url):
+    result = run("check", "--config", CONTRACT, "--base-url", fixed_url, "--replay")
+    assert result.returncode == 0
+    header = next(line for line in result.stdout.splitlines() if "Mapping" in line)
+    assert header.split() == [
+        *("Mapping", "Resp", "Authn", "Authz", "Tenant", "Valid", "Error", "Schema", "Logic"),
+        "Replay",
+    ]
+    assert "list_customer_orders " in result.stdout

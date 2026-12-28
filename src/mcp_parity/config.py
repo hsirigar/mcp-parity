@@ -1,0 +1,304 @@
+"""The YAML configuration: loading, environment variables, and validation."""
+
+import os
+import re
+from collections.abc import Mapping as MappingABC
+from pathlib import Path
+from typing import Annotated, Any, Literal, Self
+from urllib.parse import urlsplit
+
+import yaml
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    ValidationError,
+    model_validator,
+)
+
+from mcp_parity.errors import ConfigError
+from mcp_parity.models import Dimension, Outcome
+
+ANONYMOUS = "anonymous"
+# Two interfaces that agree prove nothing about these, so a case must state what is correct.
+SECURITY_DIMENSIONS = {
+    Dimension.AUTHENTICATION,
+    Dimension.AUTHORIZATION,
+    Dimension.TENANT_ISOLATION,
+}
+_ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+_PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
+
+
+def _http_url(value: str) -> str:
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.netloc:
+        raise ValueError("must be an absolute http:// or https:// URL")
+    return value
+
+
+def _regex(value: str) -> str:
+    try:
+        re.compile(value)
+    except re.error as exc:
+        raise ValueError(f"invalid regular expression: {exc}") from exc
+    return value
+
+
+def _as_list(value: Any) -> Any:
+    return [value] if isinstance(value, str) else value
+
+
+HttpUrl = Annotated[str, AfterValidator(_http_url)]
+Regex = Annotated[str, AfterValidator(_regex)]
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class Target(StrictModel):
+    base_url: HttpUrl
+    # An absolute URL, or a path resolved against base_url.
+    mcp_url: str = "/mcp"
+    openapi_url: str = "/openapi.json"
+
+    @model_validator(mode="after")
+    def _check_urls(self) -> Self:
+        _http_url(self.resolved_mcp_url)
+        _http_url(self.resolved_openapi_url)
+        return self
+
+    def _resolve(self, url: str) -> str:
+        return self.base_url.rstrip("/") + url if url.startswith("/") else url
+
+    @property
+    def resolved_mcp_url(self) -> str:
+        return self._resolve(self.mcp_url)
+
+    @property
+    def resolved_openapi_url(self) -> str:
+        return self._resolve(self.openapi_url)
+
+
+class Identity(StrictModel):
+    """Who a request is made as. Values are secrets: they are never written to disk."""
+
+    bearer_token: str | None = Field(default=None, repr=False)
+    headers: dict[str, str] = Field(default_factory=dict, repr=False)
+    rest_headers: dict[str, str] = Field(default_factory=dict, repr=False)
+    mcp_headers: dict[str, str] = Field(default_factory=dict, repr=False)
+
+    def _common(self) -> dict[str, str]:
+        bearer = {"Authorization": f"Bearer {self.bearer_token}"} if self.bearer_token else {}
+        return bearer | self.headers
+
+    def for_rest(self) -> dict[str, str]:
+        return self._common() | self.rest_headers
+
+    def for_mcp(self) -> dict[str, str]:
+        return self._common() | self.mcp_headers
+
+
+class ErrorPattern(StrictModel):
+    """Categorizes MCP tool errors, which are plain text."""
+
+    pattern: Regex
+    outcome: Outcome
+
+
+class Normalize(StrictModel):
+    """How responses are made comparable. Mapping settings extend the global ones."""
+
+    ignore_fields: list[str] = Field(default_factory=list)
+    rename_mcp_fields: dict[str, str] = Field(default_factory=dict)
+    ignore_order: bool | None = None
+    null_equals_missing: bool | None = None
+    float_tolerance: Annotated[float, Field(ge=0)] | None = None
+
+    def merged_with(self, other: "Normalize") -> "Normalize":
+        overrides = other.model_dump(exclude_none=True)
+        overrides["ignore_fields"] = [*self.ignore_fields, *other.ignore_fields]
+        overrides["rename_mcp_fields"] = self.rename_mcp_fields | other.rename_mcp_fields
+        return self.model_copy(update=overrides)
+
+
+class RestEndpoint(StrictModel):
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
+    path: Annotated[str, Field(pattern=r"^/")]
+    # MCP argument name -> REST parameter name, where they differ.
+    arg_names: dict[str, str] = Field(default_factory=dict)
+    # Arguments sent in the query string of a POST, PUT, or PATCH instead of the JSON body.
+    query_args: list[str] = Field(default_factory=list)
+    # An argument whose value is the entire JSON body.
+    body_arg: str | None = None
+    result_path: str | None = None
+
+    @property
+    def path_params(self) -> list[str]:
+        return _PLACEHOLDER.findall(self.path)
+
+    @property
+    def has_body(self) -> bool:
+        return self.method in ("POST", "PUT", "PATCH")
+
+    def __str__(self) -> str:
+        return f"{self.method} {self.path}"
+
+
+class McpTool(StrictModel):
+    tool: str
+    result_path: str | None = None
+
+
+class Expectation(StrictModel):
+    """What both interfaces must do, regardless of whether they agree."""
+
+    outcome: Annotated[list[Outcome], BeforeValidator(_as_list), Field(min_length=1)] = Field(
+        default_factory=lambda: [Outcome.SUCCESS]
+    )
+    # A subset of the normalized response. Lists must match in length.
+    body: Any = None
+    must_not_contain: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if Outcome.TRANSPORT_ERROR in self.outcome:
+            raise ValueError("transport_error cannot be an expected outcome")
+        if self.body is not None and Outcome.SUCCESS not in self.outcome:
+            raise ValueError("'body' is only checked for successful calls")
+        return self
+
+
+class Case(StrictModel):
+    name: str
+    dimension: Dimension = Dimension.RESPONSE
+    identity: str = Field(default=ANONYMOUS, alias="as")
+    args: dict[str, Any] = Field(default_factory=dict)
+    expect: Expectation | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.dimension in (Dimension.SCHEMA, Dimension.REGRESSION):
+            raise ValueError(f"'{self.dimension}' checks are generated, not written as cases")
+        if self.expect is None and self.dimension in SECURITY_DIMENSIONS:
+            raise ValueError(
+                f"a '{self.dimension}' case needs 'expect.outcome': "
+                "REST and MCP can agree on the wrong decision"
+            )
+        return self
+
+
+class Mapping(StrictModel):
+    name: str
+    rest: RestEndpoint
+    mcp: McpTool
+    # Only tools explicitly marked read-only are recorded or replayed.
+    read_only: bool = False
+    check_schema: bool = True
+    # MCP arguments that intentionally have no REST counterpart, or the reverse.
+    schema_ignore: list[str] = Field(default_factory=list)
+    normalize: Normalize = Field(default_factory=Normalize)
+    cases: list[Case] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        names = [case.name for case in self.cases]
+        if duplicates := {name for name in names if names.count(name) > 1}:
+            raise ValueError(f"duplicate case names: {sorted(duplicates)}")
+        for case in self.cases:
+            sent = {self.rest.arg_names.get(arg, arg) for arg in case.args}
+            if missing := set(self.rest.path_params) - sent:
+                raise ValueError(
+                    f"case '{case.name}' has no argument for path parameter(s) {sorted(missing)}"
+                )
+        return self
+
+
+class ParityConfig(StrictModel):
+    version: Literal[1]
+    name: str
+    target: Target
+    timeout_seconds: Annotated[float, Field(gt=0)] = 10
+    identities: dict[str, Identity] = Field(default_factory=dict)
+    # Identity used to read the OpenAPI document and the tool list.
+    discovery_identity: str = ANONYMOUS
+    error_patterns: list[ErrorPattern] = Field(default_factory=list)
+    normalize: Normalize = Field(default_factory=Normalize)
+    recording: Path = Path("recordings/baseline.json")
+    mappings: Annotated[list[Mapping], Field(min_length=1)]
+
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        names = [mapping.name for mapping in self.mappings]
+        if duplicates := {name for name in names if names.count(name) > 1}:
+            raise ValueError(f"duplicate mapping names: {sorted(duplicates)}")
+        used = {case.identity for mapping in self.mappings for case in mapping.cases}
+        if unknown := (used | {self.discovery_identity}) - {*self.identities, ANONYMOUS}:
+            raise ValueError(f"undefined identities: {sorted(unknown)}")
+        return self
+
+    def identity(self, name: str) -> Identity:
+        if name == ANONYMOUS and name not in self.identities:
+            return Identity()
+        try:
+            return self.identities[name]
+        except KeyError:
+            raise ConfigError(f"identity '{name}' is not defined in the configuration") from None
+
+    def normalize_for(self, mapping: Mapping) -> Normalize:
+        return self.normalize.merged_with(mapping.normalize)
+
+
+def _expand(value: Any, environ: MappingABC[str, str]) -> Any:
+    """Replace ${NAME} and ${NAME:-default} in every string value."""
+    if isinstance(value, dict):
+        return {key: _expand(item, environ) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_expand(item, environ) for item in value]
+    if not isinstance(value, str):
+        return value
+
+    def replace(match: re.Match[str]) -> str:
+        name, default = match.groups()
+        resolved = environ.get(name) or default
+        if resolved is None:
+            raise ConfigError(f"environment variable {name} is not set")
+        return resolved
+
+    return _ENV.sub(replace, value)
+
+
+def load_config(
+    path: Path,
+    *,
+    base_url: str | None = None,
+    mcp_url: str | None = None,
+    environ: MappingABC[str, str] | None = None,
+) -> ParityConfig:
+    try:
+        raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ConfigError(f"cannot read {path}: {exc.strerror}") from exc
+    except (yaml.YAMLError, UnicodeDecodeError) as exc:
+        raise ConfigError(f"{path} is not valid YAML: {exc}") from exc
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{path} must contain a YAML mapping")
+    target = raw.get("target")
+    if isinstance(target, dict):
+        target.update({k: v for k, v in {"base_url": base_url, "mcp_url": mcp_url}.items() if v})
+    try:
+        expanded = _expand(raw, os.environ if environ is None else environ)
+        config = ParityConfig.model_validate(expanded)
+    except ValidationError as exc:
+        # `input` is left out: it can contain credentials.
+        problems = [
+            f"  {'.'.join(str(part) for part in error['loc']) or '(top level)'}: {error['msg']}"
+            for error in exc.errors(include_input=False, include_url=False)
+        ]
+        raise ConfigError(f"{path} is not a valid configuration:\n" + "\n".join(problems)) from None
+    if not config.recording.is_absolute():
+        config.recording = path.parent / config.recording
+    return config

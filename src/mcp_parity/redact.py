@@ -1,0 +1,66 @@
+"""Remove credentials from anything that is displayed or written to disk."""
+
+import re
+from typing import Any
+from urllib.parse import urlsplit, urlunsplit
+
+from mcp_parity.config import ParityConfig
+
+REDACTED = "[REDACTED]"
+_SENSITIVE_KEY = re.compile(
+    r"^(proxy[-_]?)?authorization$|^(set[-_]?)?cookie$|passw(or)?d$|secret$|credentials?$"
+    r"|(^|[-_])token$|(access|refresh|id|auth|api|bearer|session)token$"
+    r"|api[-_]?key$|private[-_]?key$|access[-_]?key$|session[-_]?id$",
+    re.IGNORECASE,
+)
+_CREDENTIAL_TEXT = re.compile(
+    r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}"  # Authorization header values
+    r"|\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*",  # JSON Web Tokens
+)
+# Replacing very short values would corrupt unrelated text.
+_MIN_SECRET_LENGTH = 6
+
+
+class Redactor:
+    def __init__(self, config: ParityConfig) -> None:
+        secrets: set[str] = set()
+        for identity in config.identities.values():
+            if identity.bearer_token:
+                secrets.add(identity.bearer_token)
+            for name, value in (identity.for_rest() | identity.for_mcp()).items():
+                if _SENSITIVE_KEY.search(name):
+                    # The whole value, and the credential after a scheme such as "Bearer".
+                    secrets.update({value, value.rpartition(" ")[2]})
+        # Longest first, so a secret containing another one is replaced whole.
+        self._secrets = sorted(
+            (secret for secret in secrets if len(secret) >= _MIN_SECRET_LENGTH),
+            key=len,
+            reverse=True,
+        )
+
+    def scrub(self, value: Any) -> Any:
+        if isinstance(value, dict):
+            return {
+                self._text(key) if isinstance(key, str) else key: (
+                    REDACTED
+                    if isinstance(key, str)
+                    and _SENSITIVE_KEY.search(key)
+                    and isinstance(item, str | int | float)
+                    else self.scrub(item)
+                )
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [self.scrub(item) for item in value]
+        return self._text(value) if isinstance(value, str) else value
+
+    def _text(self, text: str) -> str:
+        for secret in self._secrets:
+            text = text.replace(secret, REDACTED)
+        return _CREDENTIAL_TEXT.sub(REDACTED, text)
+
+
+def safe_url(url: str) -> str:
+    """Drop user info and the query string, where credentials are sometimes placed."""
+    parts = urlsplit(url)
+    return urlunsplit((parts.scheme, parts.netloc.rpartition("@")[2], parts.path, "", ""))

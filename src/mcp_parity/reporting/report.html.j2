@@ -1,0 +1,166 @@
+{% macro badge(status) -%}
+<span class="badge {{ status }}">{{ {"passed": "✓ Passed", "failed": "✕ Failed", "error": "! Not run", "skipped": "– Skipped"}[status] }}</span>
+{%- endmacro %}
+
+{% macro observation(title, seen) %}
+{% if seen %}
+<div class="pane">
+  <h4>{{ title }}</h4>
+  <p><code>{{ seen.outcome }}</code>{% if seen.http_status %} <span class="muted">HTTP {{ seen.http_status }}</span>{% endif %}</p>
+  {% if seen.message %}<pre>{{ seen.message }}</pre>{% endif %}
+  {% if seen.data is not none %}<pre>{{ seen.data | pretty }}</pre>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
+
+{% macro details(result) %}
+<details class="check" {% if result.findings %}open{% endif %}>
+  <summary>{{ badge(result.status) }} <strong>{{ result.name }}</strong>
+    <span class="muted">{{ result.mapping }} · {{ labels[result.dimension] }}</span></summary>
+  <p class="muted">
+    <code>{{ result.tool }}({% if result.args %}{{ result.args | compact }}{% endif %})</code>
+    {% if result.endpoint %} and <code>{{ result.endpoint }}</code>{% endif %}
+    {% if result.identity %} as <code>{{ result.identity }}</code>{% endif %}
+  </p>
+  {% if result.findings %}
+  <div class="scroll"><table class="findings">
+    <thead><tr><th>What is wrong</th><th>Expected</th><th>Actual</th></tr></thead>
+    <tbody>
+    {% for finding in result.findings %}
+    <tr>
+      <td>{{ finding.message }}</td>
+      <td>{% if finding.expected is not none %}<span class="muted">{{ finding.expected_label }}</span><pre>{{ finding.expected | pretty }}</pre>{% endif %}</td>
+      <td>{% if finding.actual is not none %}<span class="muted">{{ finding.actual_label }}</span><pre>{{ finding.actual | pretty }}</pre>{% endif %}</td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+  {% for hint in result.findings | map(attribute="hint") | select | unique %}<p class="hint"><strong>Hint:</strong> {{ hint }}</p>{% endfor %}
+  {% for note in result.notes %}<p class="muted">Note: {{ note }}</p>{% endfor %}
+  {% if result.rest or result.mcp or result.recorded %}
+  <div class="panes">
+    {% if result.expected %}
+    <div class="pane"><h4>Expected</h4>
+      <p>{% for outcome in result.expected.outcome %}<code>{{ outcome }}</code>{% if not loop.last %} or {% endif %}{% endfor %}</p>
+      {% if result.expected.body is not none %}<p class="muted">Response includes</p><pre>{{ result.expected.body | pretty }}</pre>{% endif %}
+      {% if result.expected.must_not_contain %}<p class="muted">Must not contain: {{ result.expected.must_not_contain | join(", ") }}</p>{% endif %}
+    </div>
+    {% endif %}
+    {{ observation("Recorded", result.recorded) }}
+    {{ observation("REST", result.rest) }}
+    {{ observation("Current MCP" if result.recorded else "MCP", result.mcp) }}
+  </div>
+  {% endif %}
+</details>
+{% endmacro %}
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MCP Parity: {{ report.name }}</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #f7f7f7; --surface: #ffffff; --ink: #191919; --muted: #666666; --line: #e7e7e7;
+    --code: #f3f3f3; --good: #0aac23; --good-ink: #006c10; --bad: #dc3c3d; --bad-ink: #a81f20;
+    --warn: #fbb315; --good-wash: #e9f8eb; --bad-wash: #fdeeee;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --page: #101010; --surface: #191919; --ink: #efefef; --muted: #9c9c9c; --line: #303030;
+      --code: #242424; --good-ink: #53c556; --bad-ink: #ff8a8a; --good-wash: #14281a; --bad-wash: #331a1b;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 1120px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 26px; margin: 0; } h2 { font-size: 19px; margin: 40px 0 12px; }
+  h4 { font-size: 13px; margin: 0 0 4px; } p { margin: 6px 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .tiles { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+  .tile { flex: 1 1 150px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+  .tile b { display: block; font-size: 32px; line-height: 1.2; font-weight: 600; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; background: var(--surface); }
+  th, td { text-align: left; vertical-align: top; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  th { font-size: 13px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+  .matrix td, .matrix thead th:not(:first-child) { text-align: center; }
+  .matrix tbody th { color: var(--ink); font-size: 14px; }
+  .matrix td { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.passed { background: var(--good-wash); color: var(--good-ink); }
+  td.failed { background: var(--bad-wash); color: var(--bad-ink); font-weight: 600; }
+  td.empty { color: var(--muted); }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 4px; white-space: nowrap; border: 1px solid var(--line); }
+  .badge.passed { color: var(--good-ink); background: var(--good-wash); border-color: var(--good); }
+  .badge.failed { color: var(--bad-ink); background: var(--bad-wash); border-color: var(--bad); }
+  .badge.error { border-color: var(--warn); }
+  .check { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-bottom: 12px; }
+  .check summary { cursor: pointer; }
+  .findings { margin: 8px 0; } .findings th, .findings td { width: 33%; min-width: 180px; padding-left: 0; }
+  .panes { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; margin-top: 12px; }
+  .pane { min-width: 0; }
+  code, pre { font: 12.5px/1.45 ui-monospace, Menlo, Consolas, monospace; }
+  code { background: var(--code); padding: 1px 4px; border-radius: 3px; overflow-wrap: anywhere; }
+  pre { background: var(--code); border-radius: 4px; padding: 8px; margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
+  .hint { font-size: 14px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>{{ report.name }}</h1>
+  <p class="muted">MCP Parity {{ report.command }} · {{ report.generated_at.strftime("%Y-%m-%d %H:%M UTC") }} · {{ "%.2f" | format(report.duration_ms / 1000) }} s · version {{ report.toolkit_version }}<br>
+    REST <code>{{ report.rest_url }}</code> · MCP <code>{{ report.mcp_url }}</code></p>
+
+  <div class="tiles">
+    <div class="tile"><span class="muted">Total checks</span><b id="total">{{ summary.total }}</b></div>
+    <div class="tile"><span class="muted">✓ Passed</span><b id="passed">{{ summary.passed }}</b></div>
+    <div class="tile"><span class="muted">✕ Failed</span><b id="failed">{{ summary.failed }}</b></div>
+    {% if summary.errors %}<div class="tile"><span class="muted">! Could not run</span><b id="errors">{{ summary.errors }}</b></div>{% endif %}
+  </div>
+
+  <h2>REST and MCP compatibility</h2>
+  <div class="scroll"><table class="matrix">
+    <thead><tr><th>Mapping</th>{% for dimension in dimensions %}<th>{{ labels[dimension] }}</th>{% endfor %}</tr></thead>
+    <tbody>
+    {% for name, cells in matrix.items() %}
+    <tr><th>{{ name }}</th>{% for cell in cells %}<td class="{{ cell.state }}">{{ {"passed": "✓ ", "failed": "✕ ", "empty": ""}[cell.state] }}{{ cell }}</td>{% endfor %}</tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="muted">Each cell shows passed checks out of the total. A dash means nothing was tested.</p>
+
+  {% if security %}
+  <h2>Authentication, authorization, and tenant isolation</h2>
+  <div class="scroll"><table>
+    <thead><tr><th>Result</th><th>Check</th><th>Caller</th><th>Expected</th><th>REST</th><th>MCP</th></tr></thead>
+    <tbody>
+    {% for result in security %}
+    <tr><td>{{ badge(result.status) }}</td><td>{{ result.name }}<br><span class="muted">{{ result.mapping }} · {{ labels[result.dimension] }}</span></td>
+      <td>{{ result.identity }}</td><td>{{ result.expected.outcome | join(" or ") }}</td>{% for seen in (result.rest, result.mcp) %}<td{% if seen.outcome not in result.expected.outcome %} class="failed"{% endif %}>{{ seen.outcome }}</td>{% endfor %}</tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+
+  {% if contract_problems %}
+  <h2>Contract failures</h2>
+  {% for result in contract_problems %}{{ details(result) }}{% endfor %}
+  {% endif %}
+
+  <h2>Regressions since the recording</h2>
+  {% if not replayed %}
+  <p class="muted">No recording was replayed in this run. Use <code>mcp-parity check --replay</code> to include one.</p>
+  {% else %}
+  <p class="muted">{{ replayed | length }} recorded checks replayed, {{ replay_problems | length }} changed.</p>
+  {% for result in replay_problems %}{{ details(result) }}{% endfor %}
+  {% endif %}
+
+  {% if passed %}
+  <h2>Passed checks</h2>
+  {% for result in passed %}{{ details(result) }}{% endfor %}
+  {% endif %}
+</main>
+</body>
+</html>

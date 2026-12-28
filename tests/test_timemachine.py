@@ -1,0 +1,130 @@
+import asyncio
+import json
+
+import httpx2
+import pytest
+
+from mcp_parity.config import load_config
+from mcp_parity.errors import ConfigError
+from mcp_parity.models import Status
+from mcp_parity.runner import Session
+from mcp_parity.timemachine import load_recording, record, replay, save_recording
+from tests.conftest import CONTRACT
+
+
+def session(url, path=CONTRACT):
+    return Session(load_config(path, base_url=url, environ={}))
+
+
+@pytest.fixture(scope="module")
+def recording_path(fixed_url, tmp_path_factory):
+    recording, skipped = asyncio.run(record(session(fixed_url)))
+    assert skipped == []
+    path = tmp_path_factory.mktemp("recording") / "baseline.json"
+    save_recording(recording, path)
+    return path
+
+
+def test_unchanged_backend_has_no_regressions(fixed_url, recording_path):
+    results = asyncio.run(replay(session(fixed_url), load_recording(recording_path)))
+    assert len(results) == 34
+    assert {result.status for result in results} == {Status.PASSED}
+
+
+def test_changed_backend_reports_output_error_and_schema_changes(regressed_url, recording_path):
+    results = asyncio.run(replay(session(regressed_url), load_recording(recording_path)))
+    failed = {r.id: {f.code for f in r.findings} for r in results if r.status is Status.FAILED}
+    assert failed == {
+        "replay::get_order::volume discount applies from 10 units": {"output_change"},
+        "replay::list_customer_orders::admin lists orders": {"output_change"},
+        "replay::list_customer_orders::status filter": {"output_change"},
+        "replay::list_customer_orders::tool schema": {"schema_change"},
+        "replay::check_inventory::unknown sku": {"outcome_change"},
+    }
+
+
+def test_recordings_contain_no_credentials(recording_path):
+    text = recording_path.read_text()
+    for forbidden in ("demo-acme", "demo-globex", "not-a-valid-token", "Bearer", "uthorization"):
+        assert forbidden not in text
+
+
+def test_the_committed_recording_matches_the_fixed_app(fixed_url):
+    recording = load_recording(CONTRACT.parent / "recordings/demo-orders.json")
+    results = asyncio.run(replay(session(fixed_url), recording))
+    assert {result.status for result in results} == {Status.PASSED}
+
+
+SAFETY = """
+version: 1
+name: Safety
+target: {base_url: "http://placeholder", mcp_url: /assistant}
+identities: {user: {bearer_token: user-secret-token}}
+mappings:
+  - name: echo
+    rest: {path: /echo}
+    mcp: {tool: echo}
+    read_only: true
+    cases:
+      - {name: echoes, as: user}
+      - {name: secret argument, as: user, args: {password: hunter2hunter2}}
+  - name: not designated
+    rest: {path: /echo}
+    mcp: {tool: write}
+    cases: [{name: a}]
+  - name: wrongly designated
+    rest: {path: /echo}
+    mcp: {tool: write}
+    read_only: true
+    cases: [{name: a}]
+"""
+
+
+@pytest.fixture
+def safety(tmp_path):
+    path = tmp_path / "parity.yaml"
+    path.write_text(SAFETY)
+    return path
+
+
+def test_only_read_only_tools_are_called_and_echoed_secrets_are_removed(extra_url, safety):
+    recording, skipped = asyncio.run(record(session(extra_url, safety)))
+    assert [call.name for call in recording.calls] == ["echoes"]
+    text = recording.model_dump_json()
+    assert "user-secret-token" not in text
+    assert '"abc"' not in text
+    assert len(skipped) == 3
+    assert httpx2.get(f"{extra_url}/healthz").json() == {"writes": []}
+    # The redacted baseline still compares equal to a fresh, redacted answer.
+    results = asyncio.run(replay(session(extra_url, safety), recording))
+    assert {result.status for result in results} == {Status.PASSED}
+
+
+def test_an_edited_recording_cannot_call_other_tools(extra_url, safety, tmp_path):
+    recording, _ = asyncio.run(record(session(extra_url, safety)))
+    data = json.loads(recording.model_dump_json())
+    for mapping, tool in (("not designated", "write"), ("echo", "write"), ("unknown", "echo")):
+        data["calls"][0] |= {"mapping": mapping, "tool": tool}
+        path = tmp_path / "edited.json"
+        path.write_text(json.dumps(data))
+        with pytest.raises(ConfigError, match="does not designate as read-only"):
+            asyncio.run(replay(session(extra_url, safety), load_recording(path)))
+    # The server's own annotation blocks the call even if the configuration allows it.
+    data["calls"][0] |= {"mapping": "wrongly designated", "tool": "write"}
+    path.write_text(json.dumps(data))
+    with pytest.raises(ConfigError, match="no schema for the tool 'write'"):
+        asyncio.run(replay(session(extra_url, safety), load_recording(path)))
+    data["tools"] = {"write": data["tools"]["echo"] | {"name": "write"}}
+    path.write_text(json.dumps(data))
+    results = asyncio.run(replay(session(extra_url, safety), load_recording(path)))
+    assert [result.status for result in results] == [Status.FAILED]
+    assert httpx2.get(f"{extra_url}/healthz").json() == {"writes": []}
+
+
+def test_invalid_recordings_are_rejected(tmp_path):
+    with pytest.raises(ConfigError, match="mcp-parity record"):
+        load_recording(tmp_path / "missing.json")
+    path = tmp_path / "bad.json"
+    path.write_text("{}")
+    with pytest.raises(ConfigError, match="not a valid recording"):
+        load_recording(path)
