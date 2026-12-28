@@ -56,7 +56,7 @@
 <body>
 <main>
   <h1>Demo Orders</h1>
-  <p class="muted">MCP Parity check · 2026-12-28 15:01 UTC · 0.46 s · version 0.1.0<br>
+  <p class="muted">MCP Parity check · 2026-12-28 15:33 UTC · 0.42 s · version 0.1.0<br>
     REST <code>http://127.0.0.1:8001</code> · MCP <code>http://127.0.0.1:8001/mcp</code></p>
 
   <div class="tiles">
@@ -237,7 +237,7 @@
     </tr>
     </tbody>
   </table></div>
-<p class="hint"><strong>Hint:</strong> FastMCP does not recognise FastAPI&#39;s Depends(). If this parameter is a dependency, clients can supply or forge it: use Depends from fastmcp.dependencies for the tool.</p></details>
+<p class="hint"><strong>Hint:</strong> If the server should supply this value, clients can now supply or forge it. FastMCP does not recognise FastAPI&#39;s Depends(): use Depends from fastmcp.dependencies for the tool. If the argument is intended, list it in &#39;schema_ignore&#39;.</p></details>
 <details class="check" open>
   <summary><span class="badge failed">✕ Failed</span> <strong>anonymous caller is rejected</strong>
     <span class="muted">get_order · Authentication</span></summary>
@@ -261,7 +261,7 @@
     </tr>
     </tbody>
   </table></div>
-<p class="hint"><strong>Hint:</strong> FastAPI dependencies do not protect MCP tools. Pass a FastMCP provider to app.mcp(auth=...), and enforce roles and tenants in code that both interfaces share.</p>  <div class="panes">
+<p class="hint"><strong>Hint:</strong> Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP requests too, and enforce roles and tenants in code that both interfaces share. FastAPI dependencies do not apply to tools: pass a FastMCP provider to app.mcp(auth=...).</p>  <div class="panes">
     <div class="pane"><h4>Expected</h4>
       <p><code>unauthenticated</code></p>
     </div>
@@ -322,7 +322,7 @@
     </tr>
     </tbody>
   </table></div>
-<p class="hint"><strong>Hint:</strong> FastAPI dependencies do not protect MCP tools. Pass a FastMCP provider to app.mcp(auth=...), and enforce roles and tenants in code that both interfaces share.</p>  <div class="panes">
+<p class="hint"><strong>Hint:</strong> Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP requests too, and enforce roles and tenants in code that both interfaces share. FastAPI dependencies do not apply to tools: pass a FastMCP provider to app.mcp(auth=...).</p>  <div class="panes">
     <div class="pane"><h4>Expected</h4>
       <p><code>unauthenticated</code></p>
     </div>
@@ -383,7 +383,7 @@
     </tr>
     </tbody>
   </table></div>
-<p class="hint"><strong>Hint:</strong> FastAPI dependencies do not protect MCP tools. Pass a FastMCP provider to app.mcp(auth=...), and enforce roles and tenants in code that both interfaces share.</p>  <div class="panes">
+<p class="hint"><strong>Hint:</strong> Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP requests too, and enforce roles and tenants in code that both interfaces share. FastAPI dependencies do not apply to tools: pass a FastMCP provider to app.mcp(auth=...).</p>  <div class="panes">
     <div class="pane"><h4>Expected</h4>
       <p><code>forbidden</code></p>
     </div>
@@ -449,7 +449,7 @@
     </tr>
     </tbody>
   </table></div>
-<p class="hint"><strong>Hint:</strong> FastAPI dependencies do not protect MCP tools. Pass a FastMCP provider to app.mcp(auth=...), and enforce roles and tenants in code that both interfaces share.</p>  <div class="panes">
+<p class="hint"><strong>Hint:</strong> Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP requests too, and enforce roles and tenants in code that both interfaces share. FastAPI dependencies do not apply to tools: pass a FastMCP provider to app.mcp(auth=...).</p>  <div class="panes">
     <div class="pane"><h4>Expected</h4>
       <p><code>not_found</code></p>
 <p class="muted">Must not contain: globex</p>    </div>
@@ -889,7 +889,7 @@
     </tr>
     </tbody>
   </table></div>
-<p class="hint"><strong>Hint:</strong> FastAPI dependencies do not protect MCP tools. Pass a FastMCP provider to app.mcp(auth=...), and enforce roles and tenants in code that both interfaces share.</p>  <div class="panes">
+<p class="hint"><strong>Hint:</strong> Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP requests too, and enforce roles and tenants in code that both interfaces share. FastAPI dependencies do not apply to tools: pass a FastMCP provider to app.mcp(auth=...).</p>  <div class="panes">
     <div class="pane"><h4>Expected</h4>
       <p><code>forbidden</code></p>
     </div>
@@ -941,7 +941,7 @@
     </tr>
     </tbody>
   </table></div>
-<p class="hint"><strong>Hint:</strong> FastAPI dependencies do not protect MCP tools. Pass a FastMCP provider to app.mcp(auth=...), and enforce roles and tenants in code that both interfaces share.</p>  <div class="panes">
+<p class="hint"><strong>Hint:</strong> Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP requests too, and enforce roles and tenants in code that both interfaces share. FastAPI dependencies do not apply to tools: pass a FastMCP provider to app.mcp(auth=...).</p>  <div class="panes">
     <div class="pane"><h4>Expected</h4>
       <p><code>unauthenticated</code></p>
     </div>
@@ -984,7 +984,7 @@
     </tr>
     </tbody>
   </table></div>
-<p class="hint"><strong>Hint:</strong> FastAPI dependencies do not protect MCP tools. Pass a FastMCP provider to app.mcp(auth=...), and enforce roles and tenants in code that both interfaces share.</p>  <div class="panes">
+<p class="hint"><strong>Hint:</strong> Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP requests too, and enforce roles and tenants in code that both interfaces share. FastAPI dependencies do not apply to tools: pass a FastMCP provider to app.mcp(auth=...).</p>  <div class="panes">
     <div class="pane"><h4>Expected</h4>
       <p><code>not_found</code></p>
     </div>
@@ -1027,7 +1027,7 @@
     </tr>
     </tbody>
   </table></div>
-<p class="hint"><strong>Hint:</strong> FastMCP masks every exception except ToolError, including FastAPI&#39;s HTTPException. Raise ToolError with a message such as &#39;not_found: ...&#39;.</p>  <div class="panes">
+<p class="hint"><strong>Hint:</strong> MCP servers hide the details of unexpected exceptions. With FastMCP that is every exception except ToolError, including FastAPI&#39;s HTTPException. Raise ToolError with a message such as &#39;not_found: ...&#39;.</p>  <div class="panes">
     <div class="pane"><h4>Expected</h4>
       <p><code>not_found</code></p>
     </div>
@@ -1056,34 +1056,6 @@
   <div class="scroll"><table class="findings">
     <thead><tr><th>What is wrong</th><th>Expected</th><th>Actual</th></tr></thead>
     <tbody>
-    <tr>
-      <td>Argument &#39;status&#39; follows different validation rules.</td>
-      <td><span class="muted">recorded</span><pre>{
-  &#34;anyOf&#34;: [
-    {
-      &#34;enum&#34;: [
-        &#34;cancelled&#34;,
-        &#34;delivered&#34;,
-        &#34;processing&#34;,
-        &#34;shipped&#34;
-      ]
-    },
-    {
-      &#34;type&#34;: &#34;null&#34;
-    }
-  ]
-}</pre></td>
-      <td><span class="muted">current</span><pre>{
-  &#34;anyOf&#34;: [
-    {
-      &#34;type&#34;: &#34;null&#34;
-    },
-    {
-      &#34;type&#34;: &#34;string&#34;
-    }
-  ]
-}</pre></td>
-    </tr>
     <tr>
       <td>Argument &#39;limit&#39; follows different validation rules.</td>
       <td><span class="muted">recorded</span><pre>{
@@ -1118,7 +1090,7 @@
     </tr>
     </tbody>
   </table></div>
-<p class="muted">Note: Output field &#39;total&#39; was added.</p></details>
+<p class="muted">Note: Argument &#39;status&#39; accepts more values.</p><p class="muted">Note: Output field &#39;total&#39; was added.</p></details>
 <details class="check" open>
   <summary><span class="badge failed">✕ Failed</span> <strong>anonymous caller is rejected</strong>
     <span class="muted">get_order · Regression</span></summary>

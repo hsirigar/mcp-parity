@@ -22,14 +22,17 @@ and fails your build when they differ, or when they agree on something your cont
 │ ✗ MCP answered 'success' instead of 'not_found'.                             │
 │ ✗ The MCP response contains 'globex', which must not appear.                 │
 │ ✗ REST answered 'not_found' but MCP answered 'success'.                      │
-│ hint: FastAPI dependencies do not protect MCP tools. Pass a FastMCP provider │
-│ to app.mcp(auth=...), and enforce roles and tenants in code that both        │
-│ interfaces share.                                                            │
+│ hint: Protecting a REST endpoint does not protect the MCP tool next to it.   │
+│ Authenticate MCP requests too, and enforce roles and tenants in code that    │
+│ both interfaces share. FastAPI dependencies do not apply to tools: pass a    │
+│ FastMCP provider to app.mcp(auth=...).                                       │
 ╰─────────────────────────────────────────────────────────── tenant_isolation ─╯
 ```
 
-That is real output, shortened, from the [intentionally broken demo](demo/broken.py). Download and open
-[docs/example-report.html](docs/example-report.html) for the full HTML report of a real run.
+That is real output, shortened, from the [intentionally broken demo](demo/broken.py). The same run as an
+HTML report ([download the full file](docs/example-report.html)):
+
+![HTML report with a matrix of passed and failed checks for each tool](docs/report.png)
 
 ## What it checks
 
@@ -50,9 +53,11 @@ the same authorization bug still fail.
 
 ## Quickstart
 
-You need [uv](https://docs.astral.sh/uv/) and a copy of this repository.
+You need [uv](https://docs.astral.sh/uv/).
 
 ```bash
+git clone https://github.com/hsirigar/mcp-parity.git
+cd mcp-parity
 uv sync
 uv run scripts/demo.sh
 ```
@@ -77,8 +82,10 @@ uv run mcp-parity check --config parity.yaml --base-url http://127.0.0.1:8002   
 
 ## Test your own application
 
-Install the toolkit from a checkout. It does not depend on FastAPI and works with any REST API and any
-MCP server that speaks Streamable HTTP.
+Install the toolkit from a checkout. It does not depend on FastAPI: it needs a REST API and an MCP server
+that speaks Streamable HTTP. The test suite runs it against FastMCP, which `app.mcp()` uses, and the
+official Python SDK. Error messages of the official TypeScript SDK are recognised too. Other servers may
+need a few `error_patterns`.
 
 ```bash
 uv tool install .        # or: pip install .
@@ -121,28 +128,51 @@ mappings:
 [examples/your-app.yaml](examples/your-app.yaml) shows every setting: JSON bodies, renamed arguments and
 fields, response envelopes, ignored fields, tolerances, and custom error patterns.
 
+A case without `expect` means that both interfaces must succeed and agree. Two rejections, for example of
+an expired token, are a failure unless the case declares them with `expect.outcome`.
+
+For a write, let each interface use its own record. Otherwise the second call finds what the first one
+left behind:
+
+```yaml
+      - name: an admin can cancel an order
+        as: admin
+        rest_args: { order_id: 1 }
+        mcp_args: { order_id: 2 }
+```
+
 ### How answers are compared
 
 Both answers become an *outcome* (`success`, `unauthenticated`, `forbidden`, `not_found`,
 `invalid_input`, `conflict`, `rate_limited`, `server_error`, or `unclassified_error`) plus data.
 
 - **REST** outcomes come from the HTTP status.
-- **MCP** tool errors are plain text, so outcomes come from patterns. Pydantic argument errors and
-  messages such as `not_found: ...` or `forbidden: ...` are recognised. Add others to `error_patterns`.
+- **MCP** tool errors are plain text, so outcomes come from patterns. Argument errors of the common SDKs
+  and messages such as `not_found: ...` or `forbidden: ...` are recognised. Add others to
+  `error_patterns`.
 - **Data** is compared by meaning: key order, `5` and `5.0`, equal instants in different time zones, and
-  null and missing fields are the same. `"5"` and `5` are not.
+  null and missing fields are the same. `"5"` and `5` are not, and neither are two 64-bit ids that differ
+  only in the last digit.
+- **Forbidden content** (`must_not_contain`, case-sensitive) is searched in everything a client can read:
+  the REST body, and the text, structured content, and embedded resources of the MCP result.
 - **No answer** (a timeout, a refused connection, a wrong MCP URL) is always an error, never agreement.
 
 ### Commands
 
 ```bash
-mcp-parity check  --config parity.yaml [--replay] [--json out.json] [--html out.html] [--verbose]
+mcp-parity check  --config parity.yaml [--replay]
 mcp-parity record --config parity.yaml [--output recording.json]
-mcp-parity replay --config parity.yaml [--recording recording.json] [--json ...] [--html ...]
+mcp-parity replay --config parity.yaml [--recording recording.json]
 ```
 
-`--base-url` and `--mcp-url` override the target. Terminal, JSON, and HTML output are rendered from the
-same report.
+| Option | Effect |
+| --- | --- |
+| `--base-url`, `--mcp-url` | Override the target |
+| `--only TEXT`, `-k TEXT` | Run only checks whose id contains the text, such as `get_order::unknown order` |
+| `--json`, `--html`, `--junit` | Write the report to a file. All formats show the same results |
+| `--verbose`, `-v` | List every check, not just failures |
+
+`record` only accepts the target options.
 
 | Exit code | Meaning |
 | --- | --- |
@@ -150,8 +180,9 @@ same report.
 | 1 | At least one check failed |
 | 2 | The configuration, recording, or usage is invalid |
 | 3 | The application could not be reached, and nothing else failed |
+| 4 | MCP Parity itself crashed. Please report it |
 
-In CI, start your application and run `mcp-parity check --html report.html`.
+In CI, start your application and run `mcp-parity check --junit parity.xml --html report.html`.
 
 ## MCP Time Machine
 
@@ -164,14 +195,15 @@ mcp-parity replay --config parity.yaml --base-url https://staging.example.com
 ```
 
 It reports changed values, changed outcomes, removed tools, and breaking schema changes. Compatible
-changes, such as a new optional argument, are notes. Record only when `check` passes: the recording is
-whatever the server answered.
+changes, such as a new optional argument or a wider limit, are notes. An answer with an outcome that the
+contract does not allow is not recorded, but values are recorded as they are, so run `check` first.
 
 - **Read-only.** Only mappings marked `read_only: true` are recorded or replayed. A tool whose own
   annotations say otherwise is refused, and editing a recording cannot get around either rule.
-- **No credentials.** Recordings store the *name* of an identity, never its headers. Configured
-  credentials, sensitive field names, bearer tokens, and JWTs are redacted from results. Everything else
-  a tool returns is stored, so record against synthetic data.
+- **No credentials.** Recordings store the *name* of an identity, never its headers. If a tool returns the
+  value of a configured header, it is redacted, unless the header is listed in `public_headers` or the
+  value is shorter than six characters. Sensitive field names, bearer tokens, and JWTs are redacted too.
+  Everything else a tool returns is stored, so record against synthetic data.
 
 ## Architecture
 
@@ -188,7 +220,7 @@ flowchart LR
     tm[timemachine] <--> rec[recording.json]
     config --> tm --> mcp
     normalize --> tm --> report
-    report --> redact[redact] --> out[Terminal, JSON, HTML]
+    report --> redact[redact] --> out[Terminal, JSON, HTML, JUnit]
 ```
 
 | Module | Responsibility |
@@ -199,7 +231,7 @@ flowchart LR
 | `compare`, `schema` | Differences between values and between JSON Schemas |
 | `runner` | Runs cases and judges them against the contract and each other |
 | `timemachine` | Record and replay |
-| `redact`, `reporting` | Credential removal and the three output formats |
+| `redact`, `reporting` | Credential removal and the output formats |
 
 ## The demo applications
 
@@ -220,12 +252,22 @@ The broken app refuses requests that do not come from the loopback interface. Do
 
 - Only Streamable HTTP is supported, not stdio or SSE. Only tools are tested, not resources or prompts.
 - Requests are independent: there is no setup, teardown, or passing of values between cases. `check`
-  runs every case it is given on **both** interfaces, so a write happens twice. Use a disposable database.
+  runs every case it is given on **both** interfaces, so a write happens twice. Use a disposable database,
+  and `rest_args` and `mcp_args` where a write only works once.
 - Credentials are static headers. There is no OAuth flow; put a valid token in an environment variable.
 - MCP error outcomes depend on message text, because the protocol has no error categories for tools.
 - The schema check needs an OpenAPI document. Set `check_schema: false` without one. It compares common
   JSON Schema keywords, not every one.
 - A passing contract covers the cases you wrote. It is not a security audit.
+
+## Related tools
+
+If you only need to notice when an MCP server changes, tools such as
+[mcp-contract](https://github.com/gulmezeren2-byte/mcp-contract),
+[mcpact](https://github.com/jacquesbagui/mcpact), and
+[trip-test](https://github.com/arjav1528/MCP-Tester) compare a server with its own earlier version. MCP
+Parity is for applications that offer the same operations over REST and MCP: it checks that both give the
+same answers and enforce the same rules.
 
 ## Development
 
@@ -252,6 +294,10 @@ Issues and pull requests are welcome.
 3. For a new kind of defect, add it to `demo/broken.py` with a `DEFECT` comment, extend `parity.yaml`,
    and list the check in `tests/test_check.py`, which requires the exact set of failures.
 4. Run the three commands above.
+
+### Security
+
+Please report vulnerabilities privately, as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

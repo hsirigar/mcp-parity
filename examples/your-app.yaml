@@ -11,10 +11,13 @@ timeout_seconds: 10
 recording: recordings/my-api.json # relative to this file
 
 # Who requests are made as. `anonymous` always exists and sends no credentials.
-# Read credentials from the environment. They are removed from reports and recordings.
+# Read credentials from the environment. The values of all headers are removed from reports and
+# recordings, except those named in public_headers.
 identities:
   admin: { bearer_token: "${ADMIN_TOKEN}" }
-  viewer: { headers: { X-API-Key: "${VIEWER_KEY}" } }
+  viewer:
+    headers: { X-API-Key: "${VIEWER_KEY}", X-Tenant: acme }
+    public_headers: [X-Tenant]
   # rest_headers and mcp_headers apply to one interface only.
 
 discovery_identity: admin # reads the OpenAPI document and the tool list
@@ -55,10 +58,22 @@ mappings: # required
       method: POST # arguments become a JSON body
       path: /quotes
       query_args: [currency] # except these
-    mcp: { tool: quote }
+    mcp:
+      tool: quote
+      blocks_are_items: false # true if the server returns lists as one text block per item
     schema_ignore: [trace_id] # arguments that intentionally differ
     cases:
-      # Without `expect`, the interfaces must agree and neither may crash.
+      # Without `expect`, both interfaces must succeed and agree.
       - name: same price
         as: viewer
         args: { product: widget, units: 3, currency: EUR }
+
+  - name: cancel_order
+    rest: { method: DELETE, path: "/orders/{order_id}" }
+    mcp: { tool: cancel_order }
+    cases:
+      # Added to `args` for one interface, so that each cancels its own order.
+      - name: an admin can cancel an order
+        as: admin
+        rest_args: { order_id: 1 }
+        mcp_args: { order_id: 2 }
