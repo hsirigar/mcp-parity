@@ -19,6 +19,9 @@ so when it does.
 - A case with two arguments that get the same name in the REST request is an error. If `arg_names` maps
   `order_id` to `id`, and the case has an argument `id` as well, only one of the two values was sent.
 - One header written twice in the same block, such as `X-Key` and `x-key` in `headers`, is an error.
+- Timestamps that differ by less than a microsecond are different. Everything after the sixth digit was
+  ignored, also in recordings. **If the application sends nanoseconds, record again**, or `replay` reports
+  every such timestamp as changed.
 
 **Fixed**
 
@@ -30,8 +33,6 @@ so when it does.
 - `rename_mcp_fields` no longer overwrites a value. If a tool returns both `order_id` and `id`, renaming
   `order_id` to `id` kept only the last of them, which could hide a wrong value. Such fields now keep their own
   names, so both are compared, and the report says why. The declared schema is treated the same way.
-- Timestamps that differ by less than a microsecond are different. Everything after the sixth digit was
-  ignored. If a recording contains timestamps with more digits, record it again.
 - An object in a query string or path is sent as JSON, such as `{"a":[1,true,null]}`. It was sent as Python
   text. In a path, `true` and `null` were written as `True` and `None`.
 - Control codes in a response, for example in a field name, are written out in the terminal, such as `\x1b`.
