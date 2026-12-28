@@ -97,7 +97,7 @@ def build_request(
     query: dict[str, Any] = {}
     fields: dict[str, Any] = {}
     body: Any = None
-    for part, name, value in endpoint.place(args):
+    for _, part, name, value in endpoint.place(args):
         if part == "body":
             body = value
         elif part == "field":

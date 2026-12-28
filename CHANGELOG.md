@@ -18,6 +18,9 @@ so when it does.
   `/orders/{order_id}` with `..` called another endpoint.
 - A case with two arguments that get the same name in the REST request is an error. If `arg_names` maps
   `order_id` to `id`, and the case has an argument `id` as well, only one of the two values was sent.
+- With `body_arg`, a case with another argument that REST would not receive is an error. If `payload` is the
+  body, `dry_run: true` reached only the tool, so REST really wrote and the check still passed. List such an
+  argument in `query_args` if REST needs it, or move it to `mcp_args` if only the tool does.
 - One header written twice in the same block, such as `X-Key` and `x-key` in `headers`, is an error.
 - Timestamps that differ by less than a microsecond are different. Everything after the sixth digit was
   ignored, also in recordings. **If the application sends nanoseconds, record again**, or `replay` reports

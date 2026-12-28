@@ -182,6 +182,7 @@ fields, response envelopes, ignored fields, tolerances, and custom error pattern
 
 A case without body fields sends an empty object if the OpenAPI document says that the body is required, and
 no body otherwise. With `body_arg`, one argument is the whole body, so a case can send exactly what it wants.
+Any other argument then has to be in the path, in `query_args`, or in the `mcp_args` of the case.
 In a query string, a list becomes one parameter per item, and an object is sent as JSON.
 
 A case without `expect.outcome` means that both interfaces must succeed and agree. Two rejections, for example

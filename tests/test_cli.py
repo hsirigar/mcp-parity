@@ -15,6 +15,7 @@ from rich.console import Console
 
 from tests.conftest import CONTRACT
 from toolparity.cli import main
+from toolparity.config import load_config
 from toolparity.models import (
     CheckResult,
     Dimension,
@@ -26,6 +27,7 @@ from toolparity.models import (
     Status,
 )
 from toolparity.reporting import html, junit, terminal
+from toolparity.rest_client import build_request
 
 COMMAND = str(Path(sys.executable).parent / "toolparity")
 
@@ -119,6 +121,43 @@ def test_invalid_configuration_exits_with_2(tmp_path):
     assert result.returncode == 2
     assert "not a valid configuration" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+def test_an_argument_that_rest_would_not_receive_exits_with_2(tmp_path):
+    """`dry_run` reached only the tool, so REST really wrote and the check still passed."""
+
+    def write(rest, **case):
+        mapping = {
+            "name": "create",
+            "rest": {"method": "POST", "path": "/orders", "body_arg": "payload"} | rest,
+            "mcp": {"tool": "create"},
+            "cases": [{"name": "dry run", "args": {"payload": {"a": 1}}} | case],
+        }
+        target = {"base_url": "http://127.0.0.1:1"}
+        config = {"version": 1, "name": "t", "target": target, "mappings": [mapping]}
+        path = tmp_path / "parity.yaml"
+        path.write_text(json.dumps(config))
+        return path
+
+    both = {"args": {"payload": {"a": 1}, "dry_run": True}}
+    # The setting uses the name of the argument, so the message has to as well.
+    for rest in ({}, {"arg_names": {"dry_run": "dryRun"}}):
+        result = run("check", "--config", write(rest, **both))
+        message = " ".join(result.stderr.split())
+        assert result.returncode == 2
+        assert "case 'dry run' would not send ['dry_run'] to REST" in message
+        assert "List it in 'query_args' if REST needs it" in message
+        assert "move it to 'mcp_args' if only the tool does" in message
+
+    # Both ways out of the message work.
+    for rest, case, query in (
+        ({"query_args": ["dry_run"]}, both, {"dry_run": True}),
+        ({}, {"mcp_args": {"dry_run": True}}, {}),
+    ):
+        mapping = load_config(write(rest, **case)).mappings[0]
+        loaded = mapping.cases[0]
+        assert build_request(mapping.rest, loaded.for_rest) == ("/orders", query, {"a": 1})
+        assert loaded.for_mcp == both["args"]
 
 
 @pytest.mark.parametrize("command", ["check", "record", "replay"])

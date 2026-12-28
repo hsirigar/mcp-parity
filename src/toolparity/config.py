@@ -196,7 +196,8 @@ class RestEndpoint(StrictModel):
     # Arguments sent in the query string of a POST, PUT, or PATCH instead of the JSON body.
     query_args: list[str] = Field(default_factory=list)
     # An argument whose value is the entire JSON body. Without one, the body is an object of all
-    # remaining arguments, which can be empty.
+    # remaining arguments, which can be empty. With one, every other argument of a case has to be in
+    # the path, in `query_args`, or in the `mcp_args` of the case.
     body_arg: str | None = None
     result_path: str | None = None
 
@@ -204,22 +205,22 @@ class RestEndpoint(StrictModel):
     def path_params(self) -> list[str]:
         return _PLACEHOLDER.findall(self.path)
 
-    def place(self, args: dict[str, Any]) -> Iterator[tuple[str, str, Any]]:
-        """The part of the request that each argument goes into, its name there, and its value."""
+    def place(self, args: dict[str, Any]) -> Iterator[tuple[str, str, str, Any]]:
+        """Each argument, the part of the request it goes into, its name there, and its value."""
         for arg, value in args.items():
             name = self.arg_names.get(arg, arg)
             if name in self.path_params:
-                yield "path", name, value
+                yield arg, "path", name, value
             elif arg == self.body_arg:
-                yield "body", name, value
+                yield arg, "body", name, value
             elif self.has_body and arg not in self.query_args:
-                yield "field", name, value
+                yield arg, "field", name, value
             elif value is not None:  # A query string cannot contain null.
-                yield "query", name, value
+                yield arg, "query", name, value
 
     def fill_path(self, args: dict[str, Any]) -> str:
         """The path with the arguments in place of its parameters."""
-        values = {name: value for part, name, value in self.place(args) if part == "path"}
+        values = {name: value for _, part, name, value in self.place(args) if part == "path"}
         return _PLACEHOLDER.sub(lambda name: quote(as_text(values[name[1]]), safe=""), self.path)
 
     @property
@@ -323,7 +324,15 @@ class Mapping(StrictModel):
                 raise ValueError(
                     f"case '{case.name}' has no argument for path parameter(s) {sorted(missing)}"
                 )
-            places = [(part, name) for part, name, _ in self.rest.place(case.for_rest)]
+            placed = list(self.rest.place(case.for_rest))
+            lost = sorted(arg for arg, part, _, _ in placed if part == "field")
+            if self.rest.body_arg and lost:
+                raise ValueError(
+                    f"case '{case.name}' would not send {lost} to REST, because the argument "
+                    f"'{self.rest.body_arg}' is the whole body. List it in 'query_args' if REST "
+                    "needs it, or move it to 'mcp_args' if only the tool does"
+                )
+            places = [(part, name) for _, part, name, _ in placed]
             if clashes := {name for part, name in places if places.count((part, name)) > 1}:
                 raise ValueError(
                     f"case '{case.name}' has more than one argument that is called "
