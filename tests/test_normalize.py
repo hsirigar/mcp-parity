@@ -1,6 +1,8 @@
 import json
 from datetime import UTC, datetime
+from urllib.parse import unquote
 
+import httpx2
 import pytest
 from mcp_types import CallToolResult, TextContent
 
@@ -271,3 +273,18 @@ def test_a_wrong_value_cannot_hide_behind_a_renamed_field(order):
     assert {item.path for item in differences} == {"$.id", "$.order_id"}
     [note] = seen.notes
     assert note.startswith("'order_id' was not renamed to 'id'")
+
+
+def test_values_in_the_address_are_written_as_json():
+    endpoint = RestEndpoint(path="/x/{key}")
+    value = {"a": [1, True, None], "b": "ü'"}
+    path, query, _ = build_request(endpoint, {"key": value, "object": value, "list": [value, [1]]})
+    text = '{"a":[1,true,null],"b":"ü\'"}'
+    assert unquote(path) == f"/x/{text}"
+    assert query == {"object": text, "list": [text, "[1]"]}
+    # Simple values look the same with and without this rule, also after httpx2 has written them.
+    simple = {"text": "a b", "number": 1.5, "yes": True, "list": ["a", 1, False], "none": None}
+    query = build_request(endpoint, {"key": True} | simple)[1]
+    sent = str(httpx2.QueryParams(query))
+    assert sent == "text=a+b&number=1.5&yes=true&list=a&list=1&list=false"
+    assert build_request(endpoint, {"key": True})[0] == "/x/true"

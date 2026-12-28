@@ -28,6 +28,8 @@ so when it does.
   names, so both are compared, and the report says why. The declared schema is treated the same way.
 - Timestamps that differ by less than a microsecond are different. Everything after the sixth digit was
   ignored. If a recording contains timestamps with more digits, record it again.
+- An object in a query string or path is sent as JSON, such as `{"a":[1,true,null]}`. It was sent as Python
+  text. In a path, `true` and `null` were written as `True` and `None`.
 - With a `float_tolerance`, a large id written as an integer by one interface and as a decimal number by the
   other could be equal to its neighbour. Integers are now compared exactly in that case too.
 

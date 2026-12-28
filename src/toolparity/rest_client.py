@@ -1,5 +1,6 @@
 """Real REST requests over HTTP."""
 
+import json
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import quote
@@ -101,15 +102,29 @@ def build_request(
     for arg, value in args.items():
         name = endpoint.arg_names.get(arg, arg)
         if name in endpoint.path_params:
-            path = path.replace("{" + name + "}", quote(str(value), safe=""))
+            path = path.replace("{" + name + "}", quote(_as_text(value), safe=""))
         elif arg == endpoint.body_arg:
             body = value
         elif endpoint.has_body and arg not in endpoint.query_args:
             fields[name] = value
+        elif isinstance(value, list):
+            query[name] = [_query_value(item) for item in value]  # One parameter per item.
         elif value is not None:
-            query[name] = value
+            query[name] = _query_value(value)
     if not endpoint.body_arg and (fields or (endpoint.has_body and body_required)):
         # A required body whose fields are all optional still has to be an object. An optional one
         # must stay away: an empty object can lack fields that are required once there is a body.
         body = fields
     return path, query, body
+
+
+def _query_value(value: Any) -> Any:
+    """httpx2 writes simple values correctly, but everything else as Python text."""
+    return _as_text(value) if isinstance(value, dict | list) else value
+
+
+def _as_text(value: Any) -> str:
+    """Write a value for the address: text as it is, and anything else as JSON."""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
