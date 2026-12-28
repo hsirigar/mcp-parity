@@ -1,11 +1,15 @@
 """Remove credentials from anything that is displayed or written to disk."""
 
 import re
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
-from toolparity.config import ParityConfig
+from pydantic import BaseModel
 
+from toolparity.config import ParityConfig
+from toolparity.models import CheckResult
+
+Model = TypeVar("Model", bound=BaseModel)
 REDACTED = "[REDACTED]"
 _SENSITIVE_KEY = re.compile(
     r"^(proxy[-_]?)?authorization$|^(set[-_]?)?cookie$|passw(or)?d$|secret$|credentials?$"
@@ -23,6 +27,12 @@ _LINK = re.compile(r"https?://[^\s'\"<>]+")
 _ORDINARY_HEADERS = {
     *("accept", "accept-encoding", "accept-language", "cache-control", "content-type"),
     *("host", "mcp-protocol-version", "origin", "referer", "user-agent"),
+}
+# Fields of a result that ToolParity or the configuration fills in. They are kept, because a header
+# can have a value such as "contract", which is also a kind of check. Any other field is searched.
+_OWN_FIELDS = {
+    *("id", "mapping", "name", "kind", "dimension", "status", "tool", "identity"),
+    *("outcome", "code", "expected_label", "actual_label", "hint"),
 }
 # Replacing very short values would corrupt unrelated text.
 _MIN_SECRET_LENGTH = 6
@@ -60,7 +70,21 @@ class Redactor:
             reverse=True,
         )
 
+    def scrub_result(self, result: CheckResult) -> CheckResult:
+        clean = self._model(result)
+        if result.expected:
+            # The outcomes are names of ToolParity as well, but not in a field of their own.
+            expected = {key: self.scrub(value) for key, value in result.expected.items()}
+            clean.expected = expected | {"outcome": result.expected["outcome"]}
+        return clean
+
+    def _model(self, model: Model) -> Model:
+        changes = {name: self.scrub(value) for name, value in model if name not in _OWN_FIELDS}
+        return model.model_copy(update=changes)
+
     def scrub(self, value: Any) -> Any:
+        if isinstance(value, BaseModel):
+            return self._model(value)
         if isinstance(value, dict):
             return {
                 self._text(key) if isinstance(key, str) else key: (

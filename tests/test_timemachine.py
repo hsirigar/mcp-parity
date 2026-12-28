@@ -5,10 +5,11 @@ import httpx2
 import pytest
 
 from tests.conftest import CONTRACT
-from toolparity.config import load_config
+from toolparity.config import Identity, load_config
 from toolparity.errors import ConfigError
-from toolparity.models import Status
-from toolparity.runner import Session
+from toolparity.models import Dimension, Kind, Outcome, Status
+from toolparity.reporting import html, junit
+from toolparity.runner import Session, run_checks
 from toolparity.timemachine import load_recording, record, replay, save_recording
 
 
@@ -149,3 +150,30 @@ def test_invalid_recordings_are_rejected(tmp_path):
     path.write_text("{}")
     with pytest.raises(ConfigError, match="not a valid recording"):
         load_recording(path)
+
+
+def test_a_header_value_can_be_any_word(fixed_url, regressed_url, broken_url, tmp_path):
+    """It is removed from the answers of the application, but not from the report itself."""
+    words = [*Outcome, *Dimension, *Kind, *Status, "get_order", "order 1001", "object", "string"]
+    words += ["integer", "outcome", "message", "findings", "REST", "recorded", "acme_admin"]
+
+    def config(url, headers):
+        config = load_config(CONTRACT, base_url=url, environ={})
+        config.identities["words"] = Identity(headers=headers)
+        return config
+
+    headers = {f"X-Word-{number}": str(word) for number, word in enumerate(words)}
+    seen = {}
+    for name, given in (("plain", {}), ("words", headers)):
+        path = tmp_path / f"{name}.json"
+        checking, recording = Session(config(broken_url, given)), Session(config(fixed_url, given))
+        save_recording(asyncio.run(record(recording))[0], path)
+        results = asyncio.run(run_checks(checking))
+        for url in (fixed_url, regressed_url):
+            results += asyncio.run(replay(Session(config(url, given)), load_recording(path)))
+        report = checking.report("check", 0, results)
+        for render in (html.render, junit.render):
+            assert render(report)
+        seen[name] = [(r.id, r.kind, r.status, len(r.findings)) for r in report.results]
+    assert seen["words"] == seen["plain"]
+    assert {status for _, _, status, _ in seen["plain"]} == {Status.PASSED, Status.FAILED}

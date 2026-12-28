@@ -121,10 +121,7 @@ class Session:
             duration_ms=elapsed_ms(started),
             rest_url=safe_url(self.config.target.base_url),
             mcp_url=safe_url(self.config.target.resolved_mcp_url),
-            results=[
-                CheckResult.model_validate(self.redactor.scrub(result.model_dump(mode="json")))
-                for result in results
-            ],
+            results=[self.redactor.scrub_result(result) for result in results],
         )
 
 

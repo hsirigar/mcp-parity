@@ -2,6 +2,15 @@ import pytest
 
 from tests.conftest import CONTRACT
 from toolparity.config import Identity, ParityConfig, load_config
+from toolparity.models import (
+    CheckResult,
+    Dimension,
+    Finding,
+    Kind,
+    Observation,
+    Outcome,
+    Status,
+)
 from toolparity.redact import REDACTED, Redactor, safe_url
 
 
@@ -108,3 +117,38 @@ def test_credentials_in_an_address_are_removed_from_messages():
     # Links of the application itself are data.
     link = "http://127.0.0.1:1/items?page=2"
     assert scrub(link) == link
+
+
+def test_only_text_and_data_of_the_application_are_searched():
+    config = load_config(CONTRACT, environ={})
+    config.identities["key"] = Identity(headers={"X-Suite": "contract", "X-Key": "secret-1"})
+    secret = "contract secret-1"
+    seen = Observation(outcome=Outcome.SUCCESS, data={secret: [secret]}, message=secret, raw=secret)
+    finding = Finding(code="x", message=secret, path=secret, expected=secret, actual=[secret])
+    result = CheckResult(
+        id="contract::a",
+        mapping="contract",
+        name="a",
+        kind=Kind.CONTRACT,
+        dimension=Dimension.RESPONSE,
+        status=Status.FAILED,
+        tool="contract",
+        endpoint=f"GET /{secret}",
+        args={"a": secret},
+        rest_args={"a": secret},
+        expected={"outcome": ["success"], "body": secret, "must_not_contain": [secret]},
+        rest=seen,
+        mcp=seen,
+        recorded=seen,
+        findings=[finding],
+        notes=[secret],
+    )
+    clean = Redactor(config).scrub_result(result)
+    own = ("id", "mapping", "name", "kind", "dimension", "status", "tool")
+    assert all(getattr(clean, name) == getattr(result, name) for name in own)
+    assert clean.expected["outcome"] == ["success"]
+    # A new field must not be forgotten, so everything else is compared as a whole.
+    rest = repr(clean.model_dump(exclude=set(own))) + clean.rest.raw
+    assert "contract" not in rest
+    assert "secret-1" not in rest
+    assert "secret-1" in repr(result)

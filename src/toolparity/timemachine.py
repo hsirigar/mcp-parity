@@ -74,14 +74,7 @@ async def record(session: Session) -> tuple[Recording, list[str]]:
         if reason := _declared_unsafe(tool):
             skipped.append(f"{mapping.name}: {reason}")
             continue
-        recorded_tools[tool.name] = session.redactor.scrub(
-            tool.model_dump(
-                mode="json",
-                by_alias=True,
-                exclude_none=True,
-                include={"name", "description", "input_schema", "output_schema", "annotations"},
-            )
-        )
+        recorded_tools[tool.name] = _redacted(session, tool)
         for case in mapping.cases:
             label = f"{mapping.name}::{case.name}"
             args = case.for_mcp
@@ -131,6 +124,12 @@ def _to_call(
         message=scrub(seen.message),
         data=scrub(seen.data),
     )
+
+
+def _redacted(session: Session, tool: Tool) -> dict[str, Any]:
+    fields = {"description", "input_schema", "output_schema", "annotations"}
+    dump = tool.model_dump(mode="json", by_alias=True, exclude_none=True, include=fields)
+    return {"name": tool.name, **session.redactor.scrub(dump)}
 
 
 def _declared_unsafe(tool: Tool) -> str | None:
@@ -192,6 +191,9 @@ async def replay(session: Session, recording: Recording) -> list[CheckResult]:
             if new is None or _declared_unsafe(new):
                 unusable.add(mapping.mcp.tool)
             if session.wants(f"replay::{mapping.name}::tool schema"):
+                # The recorded side was redacted too, which can affect a word such as "string".
+                if new is not None:
+                    new = Tool.model_validate(_redacted(session, new))
                 results.append(_replay_schema(mapping, old, new))
     for call in recording.calls:
         if call.tool not in unusable and session.wants(f"replay::{call.mapping}::{call.name}"):
