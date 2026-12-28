@@ -1,13 +1,11 @@
 """Real REST requests over HTTP."""
 
-import json
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import quote
 
 import httpx2
 
-from toolparity.config import RestEndpoint, parse_yaml
+from toolparity.config import RestEndpoint, as_text, parse_yaml
 from toolparity.errors import TargetError
 from toolparity.redact import safe_url, same_origin
 
@@ -95,15 +93,15 @@ def build_request(
     endpoint: RestEndpoint, args: dict[str, Any], body_required: bool = False
 ) -> tuple[str, dict[str, Any], Any]:
     """Split one set of arguments into a path, a query string, and a JSON body."""
-    path = endpoint.path
+    path = endpoint.fill_path(args)
     query: dict[str, Any] = {}
     fields: dict[str, Any] = {}
     body: Any = None
     for arg, value in args.items():
         name = endpoint.arg_names.get(arg, arg)
         if name in endpoint.path_params:
-            path = path.replace("{" + name + "}", quote(_as_text(value), safe=""))
-        elif arg == endpoint.body_arg:
+            continue
+        if arg == endpoint.body_arg:
             body = value
         elif endpoint.has_body and arg not in endpoint.query_args:
             fields[name] = value
@@ -120,11 +118,4 @@ def build_request(
 
 def _query_value(value: Any) -> Any:
     """httpx2 writes simple values correctly, but everything else as Python text."""
-    return _as_text(value) if isinstance(value, dict | list) else value
-
-
-def _as_text(value: Any) -> str:
-    """Write a value for the address: text as it is, and anything else as JSON."""
-    if isinstance(value, str):
-        return value
-    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+    return as_text(value) if isinstance(value, dict | list) else value

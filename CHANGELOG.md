@@ -14,6 +14,8 @@ so when it does.
   before, so an earlier `must_not_contain`, for example, was silently dropped.
 - `expect: { body: null }` means that both responses must be empty. It was treated as if nothing had been said
   about the body. In the JSON report, `expected` has a `body` only if the case has one.
+- A case whose REST path argument is `.` or `..` is an error. HTTP clients resolve these, so
+  `/orders/{order_id}` with `..` called another endpoint.
 - One header written twice in the same block, such as `X-Key` and `x-key` in `headers`, is an error.
 
 **Fixed**

@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping as MappingABC
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import yaml
 from pydantic import (
@@ -180,6 +180,13 @@ class Normalize(StrictModel):
         return self.model_copy(update=overrides)
 
 
+def as_text(value: Any) -> str:
+    """Write a value for the address: text as it is, and anything else as JSON."""
+    if isinstance(value, str):
+        return value
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
 class RestEndpoint(StrictModel):
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
     path: Annotated[str, Field(pattern=r"^/")]
@@ -195,6 +202,11 @@ class RestEndpoint(StrictModel):
     @property
     def path_params(self) -> list[str]:
         return _PLACEHOLDER.findall(self.path)
+
+    def fill_path(self, args: dict[str, Any]) -> str:
+        """The path with the arguments in place of its parameters."""
+        values = {self.arg_names.get(arg, arg): value for arg, value in args.items()}
+        return _PLACEHOLDER.sub(lambda name: quote(as_text(values[name[1]]), safe=""), self.path)
 
     @property
     def has_body(self) -> bool:
@@ -296,6 +308,13 @@ class Mapping(StrictModel):
             if missing := set(self.rest.path_params) - sent:
                 raise ValueError(
                     f"case '{case.name}' has no argument for path parameter(s) {sorted(missing)}"
+                )
+            filled = set(self.rest.fill_path(case.for_rest).split("/"))
+            if (filled - set(self.rest.path.split("/"))) & {".", ".."}:
+                # HTTP clients resolve these before they send the request.
+                raise ValueError(
+                    f"case '{case.name}' puts '.' or '..' into the path {self.rest.path}, "
+                    "so the REST request would go to another endpoint"
                 )
         return self
 

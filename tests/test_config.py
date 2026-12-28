@@ -210,3 +210,21 @@ mappings:
         expect:
           {}
 """
+
+
+def test_an_argument_cannot_lead_to_another_endpoint(tmp_path):
+    def load(path, value):
+        mapping = {
+            "name": "m",
+            "rest": {"path": path, "arg_names": {"key": "id"}},
+            "mcp": {"tool": "t"},
+            "cases": [{"name": "c", "args": {"key": 1}, "rest_args": {"key": value}}],
+        }
+        return load_config(write(tmp_path, mappings=[mapping]))
+
+    for path, value in (("/a/{id}", ".."), ("/a/{id}/b", "."), ("/a/.{id}", "."), ("/a/.{id}", "")):
+        with pytest.raises(ConfigError, match=r"case 'c' puts '\.' or '\.\.' into"):
+            load(path, value)
+    # These are sent as they are, because the slash is encoded.
+    for path, value in (("/a/{id}", "../b"), ("/a/{id}", "..."), ("/a/{id}.json", "..")):
+        assert load(path, value)
