@@ -6,8 +6,9 @@ from urllib.parse import parse_qsl, unquote, urlsplit, urlunsplit
 
 from pydantic import BaseModel
 
+from toolparity.compare import without_indexes
 from toolparity.config import ParityConfig
-from toolparity.models import CheckResult
+from toolparity.models import CheckResult, Finding
 
 Model = TypeVar("Model", bound=BaseModel)
 REDACTED = "[REDACTED]"
@@ -82,18 +83,31 @@ class Redactor:
         changes = {name: self.scrub(value) for name, value in model if name not in _OWN_FIELDS}
         return model.model_copy(update=changes)
 
+    def _finding(self, finding: Finding) -> Finding:
+        """The two values stand alone here. Only the path tells which field they come from."""
+        clean = self._model(finding)
+        path = finding.path or ""
+        if path.startswith("$."):  # Other paths lead to a schema, which contains no values.
+            name = without_indexes(path).rpartition(".")[2]
+            clean.expected = self._field(name, finding.expected)
+            clean.actual = self._field(name, finding.actual)
+        return clean
+
+    def _field(self, name: Any, value: Any) -> Any:
+        """The value of a field, which is hidden completely if the name is that of a credential."""
+        sensitive = isinstance(name, str) and _SENSITIVE_KEY.search(name)
+        if sensitive and isinstance(value, str | int | float):
+            return REDACTED
+        return self.scrub(value)
+
     def scrub(self, value: Any) -> Any:
+        if isinstance(value, Finding):
+            return self._finding(value)
         if isinstance(value, BaseModel):
             return self._model(value)
         if isinstance(value, dict):
             return {
-                self._text(key) if isinstance(key, str) else key: (
-                    REDACTED
-                    if isinstance(key, str)
-                    and _SENSITIVE_KEY.search(key)
-                    and isinstance(item, str | int | float)
-                    else self.scrub(item)
-                )
+                self._text(key) if isinstance(key, str) else key: self._field(key, item)
                 for key, item in value.items()
             }
         if isinstance(value, list):

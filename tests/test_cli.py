@@ -85,6 +85,27 @@ def test_junit_report(broken_url, tmp_path):
     assert "demo-acme-admin" not in path.read_text(encoding="utf-8")
 
 
+def test_a_credential_that_differs_is_in_no_report(extra_url, tmp_path):
+    case = {"name": "differ", "expect": {"body": {"api_key": "key-of-contract"}}}
+    mapping = {"name": "keys", "rest": {"path": "/keys"}, "mcp": {"tool": "keys"}}
+    config = {
+        "version": 1,
+        "name": "t",
+        "target": {"base_url": extra_url, "mcp_url": "/assistant"},
+        "mappings": [mapping | {"check_schema": False, "cases": [case]}],
+    }
+    path = tmp_path / "parity.yaml"
+    path.write_text(json.dumps(config))
+    reports = [tmp_path / name for name in ("report.json", "report.html", "report.xml")]
+    options = zip(("--json", "--html", "--junit"), reports, strict=True)
+    result = run("check", "--config", path, *(item for option in options for item in option))
+    assert result.returncode == 1
+    for text in (result.stdout, *(report.read_text(encoding="utf-8") for report in reports)):
+        assert "$.api_key" in text
+        assert "$.rows[0].password" in text
+        assert not re.search("(key|word)-of-", text)
+
+
 def test_only_runs_the_selected_checks(broken_url):
     arguments = ("check", "--config", CONTRACT, "--base-url", broken_url, "--only")
     one = run(*arguments, "get_order::unknown order")

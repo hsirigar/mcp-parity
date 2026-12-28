@@ -89,6 +89,16 @@ def echo_tool() -> dict[str, str]:
     return {"seen": get_http_headers(include={"authorization"})["authorization"], "api_key": "abc"}
 
 
+@app.get("/keys")
+def keys() -> dict[str, Any]:
+    return {"api_key": "key-of-rest", "rows": [{"password": "word-of-rest"}]}
+
+
+@mcp.tool(name="keys")
+def keys_tool() -> dict[str, Any]:
+    return {"api_key": "key-of-mcp", "rows": [{"password": "word-of-mcp"}]}
+
+
 @app.get("/crash")
 def crash() -> int:
     raise RuntimeError("boom")

@@ -83,6 +83,30 @@ def test_unknown_credentials_are_recognised_by_field_name_or_format():
     assert "eyJ" not in clean["text"]
 
 
+@pytest.mark.parametrize(
+    ("path", "hidden"),
+    [
+        ("$.api_key", True),
+        ("$.rows[2].password", True),
+        ("$.rows[2].api_key[0]", True),
+        ("$.password.length", False),
+        ("$.total", False),
+        ("$", False),
+        # What a schema says about a field is not its value.
+        ("arguments.api_key", False),
+        ("output.api_key", False),
+    ],
+)
+def test_the_values_of_a_finding_are_recognised_by_its_path(path, hidden):
+    for expected, actual in (("one", "two"), (1, 2), (True, False)):
+        finding = Finding(code="x", message="m", path=path, expected=expected, actual=actual)
+        clean = redactor().scrub(finding)
+        kept = (REDACTED, REDACTED) if hidden else (expected, actual)
+        assert (clean.expected, clean.actual, clean.path) == (*kept, path)
+    # Whether there was a value is not a secret.
+    assert redactor().scrub(Finding(code="x", message="m", path=path)).expected is None
+
+
 def test_ordinary_values_are_kept():
     value = {"tenant": "acme-tenant", "token_count": 3, "keyboard": "x", "total": 7499}
     assert redactor().scrub(value) == value

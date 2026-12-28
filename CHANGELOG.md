@@ -3,6 +3,14 @@
 Notable changes to ToolParity. Before 1.0, a minor or patch release can make a check stricter. This file says
 so when it does.
 
+## Unreleased
+
+**Security**
+
+- If a field such as `api_key` or `password` had different values in REST and MCP, or not the expected one, a
+  report showed them. They were removed from the responses, but not from the finding about the difference. This
+  affects the terminal, JSON and HTML reports of `check`. Recordings and `replay` were not affected.
+
 ## 0.1.4 (2026-12-28)
 
 **Stricter**
