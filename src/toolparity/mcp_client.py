@@ -8,7 +8,9 @@ from typing import Any, TypeVar
 import httpx2
 from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
+from fastmcp.exceptions import ClientError, FastMCPError, McpError
 from mcp_types import CallToolResult, Tool
+from pydantic import ValidationError
 
 from toolparity.errors import TargetError
 
@@ -87,7 +89,16 @@ class McpClient:
                 return McpReply(), await action(client)
         except TimeoutError:
             return McpReply(error=f"no answer within {self._timeout:g}s"), None
-        except Exception as exc:  # The SDK raises many types, including RuntimeError.
+        except (
+            httpx2.HTTPError,
+            httpx2.InvalidURL,
+            OSError,
+            McpError,
+            ClientError,
+            FastMCPError,
+            ValidationError,
+            RuntimeError,  # FastMCP wraps connection and session failures.
+        ) as exc:
             return (
                 McpReply(
                     http_status=last_status if (last_status or 0) >= 400 else None,
