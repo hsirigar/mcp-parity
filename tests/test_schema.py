@@ -706,6 +706,7 @@ def test_a_union_that_contains_itself_has_an_end():
     assert changes(number, text) == changes(text, number) == (["arguments.x"], 0)
 
 
+CHOICES = [{"type": "number"}, {"type": "integer"}]
 BASE = {"type": "object", "properties": {"x": {"type": "integer"}}}
 
 
@@ -714,8 +715,13 @@ BASE = {"type": "object", "properties": {"x": {"type": "integer"}}}
     [
         (BASE, BASE | {"additionalProperties": False}, {"x": 7, "other": 8}),
         (BASE, BASE | {"minProperties": 1}, {}),
+        (
+            {"type": "object", "properties": {"x": {"anyOf": CHOICES}}},
+            {"type": "object", "properties": {"x": {"oneOf": CHOICES}}},
+            {"x": 7},
+        ),
     ],
-    ids=["closed-object", "min-properties"],
+    ids=["closed-object", "min-properties", "overlapping-alternatives"],
 )
 def test_replay_detects_newly_invalid_inputs(old, new, example):
     assert Draft202012Validator(old).is_valid(example)
@@ -756,6 +762,31 @@ def test_root_constraints_and_a_new_named_argument():
     assert changes(Tool(name="t", input_schema=BASE), required) == (["arguments"], 0)
 
 
+def test_disjoint_choices_and_repeated_alternatives():
+    assert same({"oneOf": [STRING, INTEGER]}, {"anyOf": [INTEGER, STRING]})
+    assert not same({"oneOf": [STRING, STRING]}, {"oneOf": [STRING]})
+    assert not same({"oneOf": CHOICES}, {"anyOf": CHOICES})
+    assert codes(rest_with({"oneOf": CHOICES}), tool({"x": {"anyOf": CHOICES}})) == [
+        ("argument_schema", "arguments.x")
+    ]
+
+
+@given(
+    st.lists(
+        st.sampled_from(["number", "integer", "boolean", "string", "null"]), min_size=2, max_size=6
+    )
+)
+def test_exclusive_choice_agrees_with_json_schema(types):
+    options = [{"type": name} for name in types]
+    any_of, one_of = {"anyOf": options}, {"oneOf": options}
+    assert same(one_of, {"oneOf": list(reversed(options))})
+    before, after = map(Draft202012Validator, (any_of, one_of))
+    # Each possible type has a representative, including non-integral numbers.
+    narrowed = any(before.is_valid(x) and not after.is_valid(x) for x in (True, 1, 1.25, "", None))
+    breaking, _ = changes(tool({"x": any_of}), tool({"x": one_of}))
+    assert bool(breaking) == narrowed
+
+
 @given(st.integers(0, 8), st.integers(0, 8), st.sampled_from(["minProperties", "maxProperties"]))
 def test_object_bounds_agree_with_json_schema(old, new, keyword):
     before, after = [BASE | {keyword: n} for n in (old, new)]
@@ -764,3 +795,57 @@ def test_object_bounds_agree_with_json_schema(old, new, keyword):
     narrowed = any(validators[0].is_valid(x) and not validators[1].is_valid(x) for x in examples)
     breaking, _ = changes(*(Tool(name="t", input_schema=s) for s in (before, after)))
     assert bool(breaking) == narrowed
+
+
+def kind_of_payment(name, *required, **fields):
+    kind = {"type": "string", "const": name, "default": name}
+    fields = dict.fromkeys(fields, INTEGER)
+    return {"type": "object", "properties": {"kind": kind, **fields}, "required": [*required]}
+
+
+def payments(*required, choice="oneOf", names=("card", "cash"), **others):
+    return {choice: [kind_of_payment(name, *required, **{name: 1}) for name in names], **others}
+
+
+BY_KIND = {"discriminator": {"propertyName": "kind"}}
+
+
+@pytest.mark.parametrize("wrap", [lambda choice: choice, lambda choice: {"anyOf": [choice, NULL]}])
+@pytest.mark.parametrize(
+    "rest", [payments(**BY_KIND), payments("kind", **BY_KIND), payments(), payments(choice="anyOf")]
+)
+def test_models_with_different_kinds_are_the_same_in_every_choice(rest, wrap):
+    # FastAPI writes the discriminator, and FastMCP requires the field instead.
+    for choice in ("oneOf", "anyOf"):
+        described = rest_with(wrap(rest), wrap(rest))
+        equal = wrap(payments("kind", choice=choice))
+        assert codes(described, tool({"x": equal}, output=equal)) == []
+        other = wrap(payments("kind", choice=choice, names=("card", "iban")))
+        assert len(codes(described, tool({"x": other}, output=other))) > 1
+
+
+@pytest.mark.parametrize(("required", "others"), [(["kind"], {}), ([], BY_KIND)])
+def test_a_new_kind_is_a_compatible_change(required, others):
+    old = tool({"x": payments(*required, **others)})
+    new = tool({"x": payments(*required, names=("card", "cash", "iban"), **others)})
+    assert changes(old, new) == ([], 1)
+    assert changes(new, old) == (["arguments.x"], 0)
+
+
+KINDS = st.lists(st.sampled_from(["a", "b", "c"]), min_size=1, max_size=2, unique=True)
+MODELS = st.tuples(KINDS, st.booleans(), st.booleans())
+
+
+@given(st.lists(MODELS, min_size=2, max_size=4))
+def test_choices_between_models_agree_with_json_schema(models):
+    options = [
+        {"properties": {"kind": {"enum": kinds}}}
+        | ({"required": ["kind"]} if required else {})
+        | ({"type": "object"} if is_object else {})
+        for kinds, required, is_object in models
+    ]
+    any_of, one_of = {"anyOf": options}, {"oneOf": options}
+    validators = [Draft202012Validator(schema) for schema in (any_of, one_of)]
+    examples = [1, {}, *({"kind": kind} for kind in "abc")]
+    agree = all(len({v.is_valid(example) for v in validators}) == 1 for example in examples)
+    assert same(any_of, one_of) == agree

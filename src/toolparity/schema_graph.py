@@ -210,8 +210,8 @@ class Document:
             result["enum"] = [_plain(schema["const"])]
         if "enum" in result:
             result = _with_possible_values(result)
-        if "oneOf" in result and "anyOf" not in result:
-            result["anyOf"] = result.pop("oneOf")
+        if "oneOf" in result and "anyOf" not in result and "discriminator" in schema:
+            result["anyOf"] = result.pop("oneOf")  # One field decides, so only one can match.
         if "properties" in result or "required" in result:
             result["required"] = sorted(result.get("required", []))
         for key, nothing in _DEFAULTS.items():
@@ -380,9 +380,57 @@ def _simplified(content: Schema) -> Schema:
     result = {
         key: value for key, value in content.items() if not (key in _OPEN and value.content == {})
     }
+    result = with_any_of(result)
     if "anyOf" in result:
         result["anyOf"] = list(_alternatives(result["anyOf"], set()))
     return result
+
+
+def with_any_of(content: Schema, *, implied: bool = False) -> Schema:
+    """Write `oneOf` as `anyOf` if no value can match two of its options. Then they mean the same.
+
+    Models usually differ in a field such as `kind`. In each pair of them, one has to require it,
+    unless a field with only one possible value is `implied` when it is left out.
+    """
+    if "oneOf" not in content or "anyOf" in content:
+        return content
+    for one, other in itertools.combinations(content["oneOf"], 2):
+        if not (
+            _different_values(one.content, other.content)
+            or _different_fields(one.content, other.content, implied)
+        ):
+            return content
+    result = dict(content)
+    result["anyOf"] = result.pop("oneOf")
+    return result
+
+
+def _different_fields(one: Schema, other: Schema, implied: bool) -> bool:
+    if "object" not in (one.get("type"), other.get("type")):
+        return False
+    required = {*one.get("required", []), *other.get("required", [])}
+    fields, others = one.get("properties", {}), other.get("properties", {})
+    return any(
+        (name in required or (implied and has_one_value(fields[name]) and has_one_value(field)))
+        and _different_values(fields[name].content, field.content)
+        for name, field in others.items()
+        if name in fields
+    )
+
+
+def _different_values(one: Schema, other: Schema) -> bool:
+    if "enum" in one and "enum" in other:
+        return not any(is_one_of(value, other["enum"]) for value in one["enum"])
+    if "enum" in other:
+        one, other = other, one
+    if "enum" in one:
+        return "type" in other and not any(has_type(value, other["type"]) for value in one["enum"])
+    types = {one.get("type"), other.get("type")}
+    return None not in types and len(types) == 2 and types != {"integer", "number"}
+
+
+def has_one_value(node: Node) -> bool:
+    return len(node.content.get("enum", [])) == 1
 
 
 def _alternatives(options: list[Node], seen: set[Node]) -> Iterator[Node]:
@@ -435,6 +483,9 @@ class Groups:
         for key in ("anyOf", "allOf"):  # Neither order nor repetition matters.
             if key in described:
                 described[key] = sorted(set(described[key]))
+        if "oneOf" in described:
+            # Repeating an alternative excludes values that match it.
+            described["oneOf"] = sorted(described["oneOf"])
         return as_text(described)
 
 

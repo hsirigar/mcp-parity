@@ -21,10 +21,12 @@ from toolparity.schema_graph import (
     Schema,
     accepts_nothing,
     as_text,
+    has_one_value,
     has_type,
     is_one_of,
     show,
     transform,
+    with_any_of,
 )
 
 # Keywords that can only reject values, so that a schema without them accepts more.
@@ -243,7 +245,7 @@ def _without_implied_fields(parameters: dict[str, Parameter]) -> dict[str, Param
         name: replace(
             item,
             schema=transform(item.schema, _without_implied),
-            required=item.required and not _has_one_value(item.schema),
+            required=item.required and not has_one_value(item.schema),
         )
         for name, item in parameters.items()
     }
@@ -255,15 +257,12 @@ def _without_implied(content: Schema) -> Schema:
     FastMCP marks them as required and FastAPI does not, for the same model. Leaving one out says
     nothing that its value would not.
     """
+    content = with_any_of(content, implied=True)
     if "required" not in content:
         return content
     fields = content.get("properties", {})
-    required = [n for n in content["required"] if not _has_one_value(fields.get(n, ANYTHING))]
+    required = [n for n in content["required"] if not has_one_value(fields.get(n, ANYTHING))]
     return {**content, "required": required}
-
-
-def _has_one_value(schema: Node) -> bool:
-    return len(schema.content.get("enum", [])) == 1
 
 
 def _compare_inputs(
@@ -641,6 +640,12 @@ def _conditions(new: Node, old: Node, groups: Groups) -> list[list[_Pair]] | Non
     """
     if groups.same(new, old) or accepts_nothing(old):
         return []
+    if "oneOf" in old.content and "anyOf" not in old.content and "anyOf" in new.content:
+        # Requiring at least one of the same alternatives relaxes an exclusive choice.
+        relaxed = dict(old.content)
+        relaxed["anyOf"] = relaxed.pop("oneOf")
+        if groups.same_content(new.content, relaxed):
+            return []
     if "anyOf" in old.content:
         return [[(new, option)] for option in old.options]
     if "anyOf" in new.content:
