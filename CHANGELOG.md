@@ -24,6 +24,8 @@ so when it does.
 
 - `anonymous` is reserved. Rename any identity that used this name and select it explicitly with `as`.
 - An error pattern cannot turn an MCP error into success or a transport error.
+- Replay compares constraints on the whole argument object, including `additionalProperties` and
+  `minProperties`.
 - Every case about authentication, authorization or tenant isolation must state `expect.outcome`. With an
   `expect` that lacked it, such as `expect: {}`, the case silently expected success. ToolParity now stops with
   exit code 2 and names the case. Add `outcome: success` if that is what you meant.

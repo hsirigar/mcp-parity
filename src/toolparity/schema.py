@@ -99,7 +99,7 @@ def compare_with_operation(
 ) -> list[Finding]:
     findings = _compare_inputs(
         _without_implied_fields(_rest_parameters(openapi, operation, mapping.rest)),
-        _without_implied_fields(_tool_parameters(tool)),
+        _without_implied_fields(_tool_parameters(_tool_input(tool))),
         mapping,
     )
     rest_output = _rest_output(openapi, operation, mapping.rest.result_path)
@@ -186,8 +186,11 @@ def _json_content(container: Schema) -> Any:
     return None
 
 
-def _tool_parameters(tool: Tool) -> dict[str, Parameter]:
-    schema = Document(tool.input_schema).node(tool.input_schema)
+def _tool_input(tool: Tool) -> Node:
+    return Document(tool.input_schema).node(tool.input_schema)
+
+
+def _tool_parameters(schema: Node) -> dict[str, Parameter]:
     required = schema.content.get("required", [])
     return {name: Parameter(value, name in required) for name, value in _fields(schema).items()}
 
@@ -520,7 +523,7 @@ def _unless_null(schema: Node) -> Node | None:
 
 def compare_tool_versions(old: Tool, new: Tool) -> SchemaChanges:
     changes = SchemaChanges()
-    _input_changes(_tool_parameters(old), _tool_parameters(new), changes)
+    _input_changes(_tool_input(old), _tool_input(new), changes)
     before, after = (_output_shape(_tool_output(tool)) for tool in (old, new))
     for item in _output_differences(before, after, []):
         name, path = item.path.rpartition(".")[2], f"output{item.path.removeprefix('$')}"
@@ -553,10 +556,27 @@ def _breaking(changes: SchemaChanges, path: str, message: str, old: Any, new: An
     )
 
 
-def _input_changes(
-    old: dict[str, Parameter], new: dict[str, Parameter], changes: SchemaChanges
-) -> None:
-    groups = Groups(*(item.schema for item in [*old.values(), *new.values()]))
+def _object_rules(schema: Node) -> Node:
+    """Keep constraints on the argument object. Named arguments get individual findings."""
+    rules = dict(schema.content)
+    fields = rules.pop("properties", {})
+    required = [key for key in rules.pop("required", []) if key not in fields]
+    if required:
+        rules["required"] = required
+    return Node(lambda: rules)
+
+
+def _input_changes(before: Node, after: Node, changes: SchemaChanges) -> None:
+    old, new = _tool_parameters(before), _tool_parameters(after)
+    old_rules, new_rules = _object_rules(before), _object_rules(after)
+    groups = Groups(before, after, old_rules, new_rules)
+    if not groups.same(old_rules, new_rules):
+        if _accepts_all(new_rules, old_rules, groups):
+            changes.compatible.append("The input object accepts more values.")
+        else:
+            left, right = _only_differences(old_rules, new_rules, groups)
+            _breaking(changes, "arguments", "The input object has different rules.", left, right)
+    others = before.content.get("additionalProperties")
     for name in {**old, **new}:
         path = f"arguments.{name}"
         if name not in new:
@@ -566,6 +586,9 @@ def _input_changes(
             if new[name].required:
                 message = f"Required argument '{name}' was added."
                 _breaking(changes, path, message, None, show(new[name].schema))
+            elif others is not None and not _accepts_all(new[name].schema, others, groups):
+                message = f"Argument '{name}' no longer accepts all previous values."
+                _breaking(changes, path, message, show(others), show(new[name].schema))
             else:
                 changes.compatible.append(f"Optional argument '{name}' was added.")
         else:
@@ -577,9 +600,9 @@ def _input_changes(
                 if _accepts_all(new[name].schema, old[name].schema, groups):
                     changes.compatible.append(f"Argument '{name}' accepts more values.")
                 else:
-                    before, after = _only_differences(old[name].schema, new[name].schema, groups)
+                    left, right = _only_differences(old[name].schema, new[name].schema, groups)
                     message = f"Argument '{name}' follows different validation rules."
-                    _breaking(changes, path, message, before, after)
+                    _breaking(changes, path, message, left, right)
 
 
 _Pair = tuple[Node, Node]

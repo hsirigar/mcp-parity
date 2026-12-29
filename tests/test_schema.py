@@ -2,6 +2,9 @@ import json
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from jsonschema import Draft202012Validator
 from mcp_types import Tool
 
 from toolparity.config import Mapping, Normalize
@@ -703,6 +706,25 @@ def test_a_union_that_contains_itself_has_an_end():
     assert changes(number, text) == changes(text, number) == (["arguments.x"], 0)
 
 
+BASE = {"type": "object", "properties": {"x": {"type": "integer"}}}
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "example"),
+    [
+        (BASE, BASE | {"additionalProperties": False}, {"x": 7, "other": 8}),
+        (BASE, BASE | {"minProperties": 1}, {}),
+    ],
+    ids=["closed-object", "min-properties"],
+)
+def test_replay_detects_newly_invalid_inputs(old, new, example):
+    assert Draft202012Validator(old).is_valid(example)
+    assert not Draft202012Validator(new).is_valid(example)
+    before, after = (Tool(name="sample", input_schema=spec) for spec in (old, new))
+    assert compare_tool_versions(before, after).breaking
+    assert changes(after, before) == ([], 1)
+
+
 def test_renamed_result_path_and_missing_output_schema():
     options = {"normalize": {"rename_mcp_fields": {"item": "data"}}}
     options["mcp"] = {"tool": "t", "result_path": "data"}
@@ -722,3 +744,23 @@ def test_renamed_result_path_and_missing_output_schema():
     responses["201"] = responses.pop("200")
     responses["200"] = {}
     assert codes(rest, subject, **options) == [("output_schema", "output")]
+
+
+def test_root_constraints_and_a_new_named_argument():
+    before = Tool(name="t", input_schema=BASE | {"additionalProperties": INTEGER})
+    after = Tool(
+        name="t", input_schema=before.input_schema | {"properties": {"x": INTEGER, "y": STRING}}
+    )
+    assert changes(before, after) == (["arguments.y"], 0)
+    required = Tool(name="t", input_schema=BASE | {"required": ["undeclared"]})
+    assert changes(Tool(name="t", input_schema=BASE), required) == (["arguments"], 0)
+
+
+@given(st.integers(0, 8), st.integers(0, 8), st.sampled_from(["minProperties", "maxProperties"]))
+def test_object_bounds_agree_with_json_schema(old, new, keyword):
+    before, after = [BASE | {keyword: n} for n in (old, new)]
+    validators = [Draft202012Validator(schema) for schema in (before, after)]
+    examples = [dict.fromkeys(map(str, range(n)), 0) for n in range(10)]
+    narrowed = any(validators[0].is_valid(x) and not validators[1].is_valid(x) for x in examples)
+    breaking, _ = changes(*(Tool(name="t", input_schema=s) for s in (before, after)))
+    assert bool(breaking) == narrowed
