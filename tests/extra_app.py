@@ -4,8 +4,9 @@ import time
 from typing import Annotated, Any
 
 from fastapi import FastAPI, Header, HTTPException
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.dependencies import get_http_headers
+from fastmcp.server.middleware import Middleware
 from fastmcp.tools import ToolResult
 from pydantic import BaseModel, Field
 
@@ -125,6 +126,31 @@ def bad_output() -> QuoteRequest:
 @mcp.tool(name="custom_error")
 def custom_error() -> int:
     raise ToolError("E-1234 no such thing")
+
+
+class HidesTools(Middleware):
+    """Callers who may not use a tool are told that it does not exist."""
+
+    async def on_call_tool(self, context: Any, call_next: Any) -> Any:
+        caller = get_http_headers(include={"authorization"}).get("authorization")
+        if context.message.name == "audit" and caller != "Bearer user-secret-token":
+            raise NotFoundError("Unknown tool: 'audit'")
+        return await call_next(context)
+
+
+mcp.add_middleware(HidesTools())
+
+
+@app.get("/audit")
+def audit(authorization: Annotated[str, Header()] = "") -> dict[str, int]:
+    if authorization != "Bearer user-secret-token":
+        raise HTTPException(403, "not for you")
+    return {"entries": 3}
+
+
+@mcp.tool(name="audit")
+def audit_tool() -> dict[str, int]:
+    return {"entries": 3}
 
 
 def delete(item_id: int) -> bool:

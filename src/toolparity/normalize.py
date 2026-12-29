@@ -15,8 +15,8 @@ from toolparity.models import Observation, Outcome
 from toolparity.rest_client import RestReply
 
 # What the official SDKs put in front of a tool's own message: "Error executing tool x: " in
-# Python and "MCP error -32602: " in TypeScript.
-_SDK_PREFIX = re.compile(r"^(Error executing tool \S+: |MCP error -?\d+: )+")
+# Python and "MCP error -32602: " in TypeScript. The MCP client adds the name of its exception.
+_SDK_PREFIX = re.compile(r"^(Error executing tool \S+: |MCP error -?\d+: |McpError: |MCPError: )+")
 # Tried after the user's own patterns. The SDK formats were verified against FastMCP 4.2, the
 # Python SDK 2.4, and the TypeScript SDK 1.32; "code: message" is a common convention.
 DEFAULT_ERROR_PATTERNS = [
@@ -71,7 +71,7 @@ def outcome_from_status(status: int) -> Outcome:
 
 def outcome_from_text(text: str, patterns: list[ErrorPattern]) -> Outcome:
     message = _SDK_PREFIX.sub("", text)
-    for entry in [*patterns, *DEFAULT_ERROR_PATTERNS]:
+    for entry in patterns:
         if any(re.search(entry.pattern, form, re.IGNORECASE) for form in (text, message)):
             return entry.outcome
     return Outcome.UNCLASSIFIED_ERROR
@@ -217,9 +217,11 @@ def observe_mcp(
             )
         if reply.rpc_code == -32602:
             # The same code covers a tool that does not exist, which is not the caller's fault.
-            unknown = _UNKNOWN_TOOL.search(reply.error or "")
-            outcome = Outcome.UNCLASSIFIED_ERROR if unknown else Outcome.INVALID_INPUT
-            return Observation(outcome=outcome, message=reply.error, raw=reply.error or "")
+            # Only the user can know that this server hides tools, so no default pattern applies.
+            text = reply.error or ""
+            unknown = bool(_UNKNOWN_TOOL.search(text))
+            outcome = outcome_from_text(text, patterns) if unknown else Outcome.INVALID_INPUT
+            return Observation(outcome=outcome, message=text, raw=text, unknown_tool=unknown)
         return Observation(outcome=Outcome.TRANSPORT_ERROR, message=reply.error)
 
     result = reply.result
@@ -227,7 +229,13 @@ def observe_mcp(
     raw = "\n".join(_mcp_strings(result))
     if result.is_error:
         text = "\n".join(texts)
-        return Observation(outcome=outcome_from_text(text, patterns), message=text, raw=raw)
+        return Observation(
+            outcome=outcome_from_text(text, [*patterns, *DEFAULT_ERROR_PATTERNS]),
+            message=text,
+            raw=raw,
+            # A tool can also report that something else is missing, such as a hammer.
+            unknown_tool=bool(_UNKNOWN_TOOL.search(text)) and tool.tool in text,
+        )
     data: Any = result.structured_content
     if data is None:
         parsed = [_parse(text) for text in texts]

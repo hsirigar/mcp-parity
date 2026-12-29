@@ -60,6 +60,8 @@ class Observation(BaseModel):
     raw: str = Field(default="", exclude=True, repr=False)
     # What a reader has to know to understand a difference. Part of the result, not of the answer.
     notes: list[str] = Field(default_factory=list, exclude=True, repr=False)
+    # Whether the MCP server says that it has no such tool.
+    unknown_tool: bool = Field(default=False, exclude=True, repr=False)
 
 
 class Finding(BaseModel):

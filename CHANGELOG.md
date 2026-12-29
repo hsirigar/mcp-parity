@@ -24,6 +24,11 @@ so when it does.
 
 **Fixed**
 
+- `error_patterns` apply if a server hides a tool by saying that it does not exist. The report recommended this,
+  but it had no effect if the server answered with a protocol error, as the Go SDK does.
+- A misspelled tool name can no longer pass as an expected rejection. With FastMCP, an entry in `error_patterns`
+  that matches `Unknown tool` had this effect. Such an entry now applies only to tools that the
+  `discovery_identity` can see.
 - If a PATCH endpoint accepts a JSON Patch as well as a merge patch, the schema check compares the tool with the
   merge patch, whichever comes first. With the JSON Patch, every argument of the tool looked like an extra one.
 

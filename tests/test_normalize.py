@@ -97,6 +97,33 @@ def test_a_missing_tool_never_looks_like_rejected_input():
     assert outcome("MCP error -32602: Tool x not found") is Outcome.UNCLASSIFIED_ERROR
 
 
+@pytest.mark.parametrize("pattern", ["^unknown tool", "^MCPError: unknown tool", 'tool "x"$'])
+def test_user_patterns_apply_to_a_tool_that_the_server_hides(pattern):
+    hidden = McpReply(rpc_code=-32602, error='MCPError: unknown tool "x"')
+    entry = ErrorPattern(pattern=pattern, outcome=Outcome.FORBIDDEN)
+    seen = observe_mcp(hidden, TOOL, [entry], {})
+    assert (seen.outcome, seen.unknown_tool) == (Outcome.FORBIDDEN, True)
+    # They still do not apply to other protocol errors.
+    invalid = McpReply(rpc_code=-32602, error='MCPError: invalid arguments for tool "x"')
+    assert observe_mcp(invalid, TOOL, [entry], {}).outcome is Outcome.INVALID_INPUT
+    lost = McpReply(rpc_code=-32000, error='MCPError: unknown tool "x"')
+    assert observe_mcp(lost, TOOL, [entry], {}).outcome is Outcome.TRANSPORT_ERROR
+
+
+def test_no_default_pattern_applies_to_an_unknown_tool():
+    reply = McpReply(rpc_code=-32602, error="McpError: not found: unknown tool x")
+    assert observe_mcp(reply, TOOL, [], {}).outcome is Outcome.UNCLASSIFIED_ERROR
+
+
+def test_a_tool_that_finds_nothing_is_not_an_unknown_tool():
+    def unknown(text):
+        result = CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
+        return observe_mcp(McpReply(result=result), McpTool(tool="lend"), [], {}).unknown_tool
+
+    assert unknown("Unknown tool: 'lend'") and unknown("MCP error -32602: Tool lend not found")
+    assert not unknown("not_found: Tool hammer not found")
+
+
 def test_only_auth_statuses_of_the_mcp_endpoint_say_something_about_the_call():
     def outcome(status):
         reply = McpReply(http_status=status, error="failed")

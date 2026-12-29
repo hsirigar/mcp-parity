@@ -6,6 +6,7 @@ import pytest
 
 from tests.conftest import CONTRACT
 from toolparity.config import Case, Expectation, Normalize, ParityConfig, load_config
+from toolparity.errors import TargetError
 from toolparity.models import Observation, Outcome, Status
 from toolparity.reporting.html import render
 from toolparity.runner import Session, judge, run_checks, run_ordered
@@ -284,6 +285,57 @@ def test_custom_error_patterns(extra):
 def test_a_missing_tool_is_reported(extra):
     assert extra["typo::tool schema matches OpenAPI"].findings[0].code == "unknown_tool"
     assert extra["typo::typo"].status is Status.FAILED
+
+
+HIDDEN = """
+version: 1
+name: Hidden tools
+target: {base_url: "http://placeholder", mcp_url: /assistant}
+identities: {user: {bearer_token: user-secret-token}, guest: {bearer_token: guest-token}}
+error_patterns: [{pattern: "^unknown tool", outcome: forbidden}]
+mappings:
+  - name: audit
+    rest: {path: /audit}
+    mcp: {tool: audit}
+    check_schema: false
+    cases:
+      - {name: allowed, as: user}
+      - {name: hidden, as: guest, dimension: authorization, expect: {outcome: forbidden}}
+"""
+
+
+def test_a_tool_that_is_hidden_from_a_caller_can_count_as_forbidden(extra_url, tmp_path):
+    path = tmp_path / "parity.yaml"
+    path.write_text(HIDDEN)
+    results = check(path, extra_url)
+    assert {name: result.findings for name, result in results.items()} == {
+        "audit::allowed": [],
+        "audit::hidden": [],
+    }
+
+    # Without the pattern the report explains what to do.
+    path.write_text(HIDDEN.replace("^unknown tool", "^something else"))
+    result = check(path, extra_url)["audit::hidden"]
+    assert result.mcp.outcome is Outcome.UNCLASSIFIED_ERROR
+    hint = result.findings[0].hint
+    assert "Check the name" in hint and "error_patterns" in hint
+
+
+def test_a_misspelled_tool_never_counts_as_forbidden(extra_url, tmp_path):
+    path = tmp_path / "parity.yaml"
+    path.write_text(HIDDEN.replace("{tool: audit}", "{tool: audti}"))
+    result = check(path, extra_url)["audit::hidden"]
+    assert (result.status, result.rest.outcome) == (Status.FAILED, Outcome.FORBIDDEN)
+    assert result.mcp.outcome is Outcome.UNCLASSIFIED_ERROR
+    # The same if nobody can tell whether the tool exists.
+    config = load_config(path, base_url=extra_url, environ={})
+    session = Session(config)
+
+    async def unavailable(**_):
+        raise TargetError("no list")
+
+    session.list_tools = unavailable
+    assert asyncio.run(run_checks(session))[1].mcp.outcome is Outcome.UNCLASSIFIED_ERROR
 
 
 def test_a_fitting_address_of_the_openapi_document_is_suggested(extra_url, tmp_path):

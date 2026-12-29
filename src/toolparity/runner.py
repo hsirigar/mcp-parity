@@ -49,6 +49,11 @@ _MASKED = (
     "'not_found: ...'."
 )
 _UNCLASSIFIED = "Add an entry to 'error_patterns' so this message maps to an outcome."
+_UNKNOWN_TOOL = (
+    "The server says that it has no such tool. Check the name. Some servers also say this to "
+    "callers who may not use a tool: then add an entry to 'error_patterns' that maps the message "
+    "to 'forbidden', for example. It applies only to tools that the 'discovery_identity' can see."
+)
 _OPEN_MCP = (
     "Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP "
     "requests too, and enforce roles and tenants in code that both interfaces share."
@@ -141,7 +146,18 @@ class Session:
         headers = self.config.identity(identity).for_mcp()
         reply = await self.mcp.call(mapping.mcp.tool, args, headers)
         rename = self.config.normalize_for(mapping).rename_mcp_fields
-        return observe_mcp(reply, mapping.mcp, self.config.error_patterns, rename)
+        seen = observe_mcp(reply, mapping.mcp, self.config.error_patterns, rename)
+        if seen.unknown_tool and not await self._offers(mapping.mcp.tool):
+            # A misspelled name must never count as a correct rejection.
+            seen.outcome = Outcome.UNCLASSIFIED_ERROR
+        return seen
+
+    async def _offers(self, tool: str) -> bool:
+        """Whether the server has this tool, according to the discovery identity."""
+        try:
+            return tool in await self.list_tools()
+        except TargetError:
+            return False
 
     def report(self, command: str, started: float, results: list[CheckResult]) -> Report:
         """Build the report. Everything in it has been redacted."""
@@ -361,7 +377,7 @@ def _hint(name: str, seen: Observation, case: Case) -> str | None:
         if seen.outcome is Outcome.SERVER_ERROR:
             return _MASKED
         if seen.outcome is Outcome.UNCLASSIFIED_ERROR:
-            return _UNCLASSIFIED
+            return _UNKNOWN_TOOL if seen.unknown_tool else _UNCLASSIFIED
     return None if "outcome" in case.expect.model_fields_set else _ASSUMED
 
 
