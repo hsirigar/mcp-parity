@@ -160,6 +160,29 @@ def test_a_crash_of_the_toolkit_does_not_look_like_a_failed_check(monkeypatch):
     assert "bug in toolparity" in result.stderr
 
 
+def test_reports_name_the_cases_that_are_not_recorded(fixed_url, tmp_path):
+    recording = json.loads(load_config(CONTRACT).recording.read_text())
+    missing = recording["calls"].pop(0)["name"]
+    config = tmp_path / "parity.yaml"
+    config.write_text(CONTRACT.read_text().replace("recordings/demo-orders.json", "old.json"))
+    (tmp_path / "old.json").write_text(json.dumps(recording))
+    reports = [tmp_path / name for name in ("report.json", "report.html", "report.xml")]
+    options = zip(("--json", "--html", "--junit"), reports, strict=True)
+    target = ("--config", config, "--base-url", fixed_url)
+    result = run("replay", *target, *(item for option in options for item in option))
+    assert result.returncode == 0, result.stdout
+    assert "34 checks: 33 passed, 0 failed, 1 skipped" in result.stdout
+    for text in (" ".join(result.stdout.split()), *(path.read_text() for path in reports)):
+        assert missing in text
+        assert "It is not in the recording" in text
+    for command in (("replay",), ("check", "--replay")):
+        strict = run(*command, *target, "--require-recorded", "--only", missing)
+        assert strict.returncode == 1, strict.stdout + strict.stderr
+        assert "It is not in the recording" in strict.stdout
+    useless = run("check", *target, "--require-recorded")
+    assert (useless.returncode, "--replay" in useless.stderr) == (2, True)
+
+
 def test_record_then_replay(fixed_url, regressed_url, tmp_path):
     path = tmp_path / "recording.json"
     recorded = run("record", "--config", CONTRACT, "--base-url", fixed_url, "--output", path)

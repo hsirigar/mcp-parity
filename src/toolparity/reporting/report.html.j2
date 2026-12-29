@@ -119,6 +119,7 @@
     <div class="tile"><span class="muted">✓ Passed</span><b id="passed">{{ summary.passed }}</b></div>
     <div class="tile"><span class="muted">✕ Failed</span><b id="failed">{{ summary.failed }}</b></div>
     {% if summary.errors %}<div class="tile"><span class="muted">! Could not run</span><b id="errors">{{ summary.errors }}</b></div>{% endif %}
+    {% if summary.skipped %}<div class="tile"><span class="muted">– Skipped</span><b id="skipped">{{ summary.skipped }}</b></div>{% endif %}
   </div>
 
   <h2>REST and MCP compatibility</h2>
@@ -154,8 +155,18 @@
   {% if not replayed %}
   <p class="muted">No recording was replayed in this run. Use <code>toolparity check --replay</code> to include one.</p>
   {% else %}
-  <p class="muted">{{ replayed | length }} replay checks selected, {{ replay_problems | length }} failed or could not run.</p>
+  <p class="muted">{{ replayed | length }} replay checks selected, {{ replay_problems | length }} failed or could not run, {{ skipped | length }} skipped.</p>
   {% for result in replay_problems %}{{ details(result) }}{% endfor %}
+  {% if skipped %}
+  <div class="scroll"><table>
+    <thead><tr><th>Result</th><th>Check</th><th>Reason</th></tr></thead>
+    <tbody>
+    {% for result in skipped %}
+    <tr><td>{{ badge(result.status) }}</td><td>{{ result.name }}<br><span class="muted">{{ result.mapping }}</span></td><td>{{ result.notes | join(" ") }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
   {% endif %}
 
   {% if passed %}

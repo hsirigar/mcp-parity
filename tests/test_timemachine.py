@@ -98,8 +98,45 @@ def test_only_read_only_tools_are_called_and_echoed_secrets_are_removed(extra_ur
     assert len(skipped) == 3
     assert httpx2.get(f"{extra_url}/healthz").json() == {"writes": []}
     # The redacted baseline still compares equal to a fresh, redacted answer.
-    results = asyncio.run(replay(session(extra_url, safety), recording))
-    assert {result.status for result in results} == {Status.PASSED}
+    # Cases that can never be recorded are listed, but they are nobody's mistake.
+    for required in (False, True):
+        results = asyncio.run(
+            replay(session(extra_url, safety), recording, require_recorded=required)
+        )
+        assert [(result.mapping, result.name, result.status) for result in results] == [
+            ("echo", "tool schema", Status.PASSED),
+            ("echo", "echoes", Status.PASSED),
+            ("echo", "secret argument", Status.SKIPPED),
+            ("wrongly designated", "tool schema", Status.SKIPPED),
+            ("wrongly designated", "a", Status.SKIPPED),
+        ]
+    assert [result.notes for result in results[2:4]] == [
+        ["It cannot be recorded: its arguments contain credentials."],
+        ["It cannot be recorded: the server declares this tool is not read-only."],
+    ]
+
+
+def test_a_case_without_a_recorded_answer_is_reported(fixed_url):
+    config = load_config(CONTRACT, base_url=fixed_url, environ={})
+    recording = load_recording(config.recording)
+    everything = len(recording.calls) + len(recording.tools)
+    # As if a case and a mapping had been added to the contract later.
+    dropped = recording.calls.pop(0)
+    del recording.tools["get_order_status"]
+    later = [call.name for call in recording.calls if call.tool == "get_order_status"]
+    recording.calls = [call for call in recording.calls if call.tool != "get_order_status"]
+    for required, status in ((False, Status.SKIPPED), (True, Status.FAILED)):
+        results = asyncio.run(replay(Session(config), recording, require_recorded=required))
+        assert len(results) == everything
+        assert [(r.mapping, r.name) for r in results if r.status is status] == [
+            (dropped.mapping, dropped.name),
+            ("get_order_status", "tool schema"),
+            *(("get_order_status", name) for name in later),
+        ]
+        assert {r.status for r in results} == {Status.PASSED, status}
+    assert results[-1].findings[0].code == "not_recorded"
+    chosen = Session(config, (dropped.name,))
+    assert [r.name for r in asyncio.run(replay(chosen, recording))].count(dropped.name) == 1
 
 
 def test_an_answer_that_contradicts_the_contract_is_not_recorded(fixed_url):
@@ -140,11 +177,12 @@ def test_an_edited_recording_cannot_call_other_tools(extra_url, safety, tmp_path
     data["tools"] = {"write": data["tools"]["echo"] | {"name": "write"}}
     path.write_text(json.dumps(data))
     results = asyncio.run(replay(session(extra_url, safety), load_recording(path)))
+    results = [result for result in results if result.status is not Status.SKIPPED]
     assert [result.name for result in results] == ["tool schema", "echoes"]
     assert all(result.status == Status.FAILED for result in results)
     assert all(result.findings[0].code == "tool_unsafe" for result in results)
     filtered = Session(load_config(safety, base_url=extra_url), ("echoes",))
-    [blocked] = asyncio.run(replay(filtered, load_recording(path)))
+    [blocked, _] = asyncio.run(replay(filtered, load_recording(path)))
     assert blocked.status == Status.FAILED and blocked.findings[0].code == "tool_unsafe"
     assert httpx2.get(f"{extra_url}/healthz").json() == {"writes": []}
 

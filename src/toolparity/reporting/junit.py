@@ -41,12 +41,12 @@ def _add_case(suite: ET.Element, result: CheckResult) -> None:
         time=_seconds(result.duration_ms),
     )
     if tag := _TAGS.get(result.status):
-        first = result.findings[0].message if result.findings else ""
+        lines = [finding.message for finding in result.findings] or result.notes
+        first = lines[0] if lines else ""
         detail = ET.SubElement(case, tag, message=_clean(first), type=result.dimension)
         hints = dict.fromkeys(finding.hint for finding in result.findings if finding.hint)
-        lines = [finding.message for finding in result.findings]
         detail.text = _clean("\n".join([*lines, *(f"hint: {hint}" for hint in hints)]))
-    if result.notes:
+    if result.notes and result.status is not Status.SKIPPED:
         ET.SubElement(case, "system-out").text = _clean("\n".join(result.notes))
 
 

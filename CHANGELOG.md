@@ -5,6 +5,13 @@ so when it does.
 
 ## Unreleased
 
+**Added**
+
+- `replay` and `check --replay` list read-only cases and tool schemas that are not in the recording as skipped,
+  for example because they are newer. They were not mentioned at all. With `--require-recorded` they fail,
+  except for those that can never be recorded, because their arguments contain credentials or the server says
+  that the tool is not read-only.
+
 **Security**
 
 - More credentials are removed from reports and recordings: fields with several of them, such as `api_keys`,

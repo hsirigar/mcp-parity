@@ -42,7 +42,7 @@ def render(report: Report) -> str:
     environment.filters.update(pretty=_pretty, compact=_compact)
     dimensions, matrix = build_matrix(report)
     replayed = [r for r in report.results if r.kind is Kind.REPLAY]
-    problems = [r for r in report.results if r.status is not Status.PASSED]
+    problems = [r for r in report.results if r.status in (Status.FAILED, Status.ERROR)]
     return environment.get_template("report.html.j2").render(
         report=report,
         summary=report.summary,
@@ -53,5 +53,6 @@ def render(report: Report) -> str:
         contract_problems=[r for r in problems if r.kind is not Kind.REPLAY],
         replayed=replayed,
         replay_problems=[r for r in problems if r.kind is Kind.REPLAY],
+        skipped=[r for r in report.results if r.status is Status.SKIPPED],
         passed=[r for r in report.results if r.status is Status.PASSED],
     )

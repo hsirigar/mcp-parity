@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from toolparity import __version__
 from toolparity.compare import MISSING, compare
-from toolparity.config import Mapping, ParityConfig
+from toolparity.config import Case, Mapping, ParityConfig
 from toolparity.errors import ConfigError, TargetError
 from toolparity.mcp_client import unsafe_reason
 from toolparity.models import (
@@ -28,6 +28,7 @@ from toolparity.runner import Session, elapsed_ms, run_ordered
 from toolparity.schema import compare_tool_versions
 
 _URL = re.compile(r"https?://\S+")
+_UNRECORDABLE = "its arguments contain credentials"
 
 
 class FixtureModel(BaseModel):
@@ -80,7 +81,7 @@ async def record(session: Session) -> tuple[Recording, list[str]]:
             label = f"{mapping.name}::{case.name}"
             args = case.for_mcp
             if session.redactor.scrub(args) != args:
-                skipped.append(f"{label}: its arguments contain credentials")
+                skipped.append(f"{label}: {_UNRECORDABLE}")
                 continue
             seen = await session.observe_mcp(mapping, case.identity, args)
             if seen.outcome is Outcome.TRANSPORT_ERROR:
@@ -178,7 +179,9 @@ def validate_recording(config: ParityConfig, recording: Recording) -> None:
         config.identity(call.identity)
 
 
-async def replay(session: Session, recording: Recording) -> list[CheckResult]:
+async def replay(
+    session: Session, recording: Recording, *, require_recorded: bool = False
+) -> list[CheckResult]:
     """Repeat recorded calls and report changes in schemas, outcomes, and results."""
     validate_recording(session.config, recording)
     mappings = {mapping.name: mapping for mapping in session.config.mappings}
@@ -217,6 +220,53 @@ async def replay(session: Session, recording: Recording) -> list[CheckResult]:
         call for call in recording.calls if session.wants(f"replay::{call.mapping}::{call.name}")
     ]
     results.extend(await run_ordered(selected, execute, session.concurrency))
+    return results + _unrecorded(session, recording, tools, require_recorded)
+
+
+def _unrecorded(
+    session: Session, recording: Recording, tools: dict[str, Tool], required: bool
+) -> list[CheckResult]:
+    """What the contract marks as read-only but the recording lacks, such as a newer case."""
+    recorded = {(call.mapping, call.name) for call in recording.calls}
+    results: list[CheckResult] = []
+
+    def add(mapping: Mapping, case: Case | None, never: str | None) -> None:
+        name = case.name if case else "tool schema"
+        if not session.wants(f"replay::{mapping.name}::{name}"):
+            return
+        message = (
+            f"It cannot be recorded: {never}."
+            if never
+            else "It is not in the recording, so nothing was compared. Run 'toolparity record'."
+        )
+        failed = required and not never
+        results.append(
+            CheckResult(
+                id=f"replay::{mapping.name}::{name}",
+                mapping=mapping.name,
+                name=name,
+                kind=Kind.REPLAY,
+                dimension=Dimension.REGRESSION,
+                status=Status.FAILED if failed else Status.SKIPPED,
+                tool=mapping.mcp.tool,
+                identity=case.identity if case else None,
+                args=case.for_mcp if case else {},
+                findings=[Finding(code="not_recorded", message=message)] if failed else [],
+                notes=[] if failed else [message],
+            )
+        )
+
+    for mapping in session.config.mappings:
+        if not mapping.read_only:
+            continue
+        tool = tools.get(mapping.mcp.tool)
+        unsafe = unsafe_reason(tool) if tool else None
+        if mapping.mcp.tool not in recording.tools:
+            add(mapping, None, unsafe)
+        for case in mapping.cases:
+            if (mapping.name, case.name) not in recorded:
+                secret = session.redactor.scrub(case.for_mcp) != case.for_mcp
+                add(mapping, case, unsafe or (_UNRECORDABLE if secret else None))
     return results
 
 

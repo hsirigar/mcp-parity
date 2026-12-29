@@ -238,6 +238,7 @@ toolparity replay --config parity.yaml [--recording recording.json]
 | `--only TEXT`, `-k TEXT` | Run only checks whose id contains the text, such as `get_order::unknown order` |
 | `--json`, `--html`, `--junit` | Write the report to a file. All formats show the same results |
 | `--verbose`, `-v` | List every check, not just failures |
+| `--require-recorded` | In a replay, fail if a read-only case is not in the recording. Otherwise it is listed as skipped |
 | `--concurrency N` | Run up to N independent read-only cases at once during `check` or `replay`. Defaults to 1 |
 
 `validate --replay` additionally checks the local recording against the contract. Tool availability
@@ -273,6 +274,9 @@ It reports changed values, changed outcomes, removed tools, and breaking schema 
 field that can now be missing. Compatible changes, such as a new optional argument or a wider limit, are
 notes. An answer with an outcome that the contract does not allow is not recorded, but values are recorded
 as they are, so run `check` first.
+
+A case that was added after the recording has nothing to be compared with. It is listed as skipped, or fails
+with `--require-recorded`, which is a good choice for CI. Record again to include it.
 
 A new optional field inside an argument is compatible too, even if it has a type. Strictly speaking, a caller
 could already have sent a field of that name with another value, which the earlier version ignored. ToolParity

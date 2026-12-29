@@ -36,11 +36,12 @@ class Cell:
 
 def build_matrix(report: Report) -> tuple[list[Dimension], dict[str, list[Cell]]]:
     """Rows are mappings, columns are the dimensions that were tested."""
-    totals = Counter((r.mapping, r.dimension) for r in report.results)
+    ran = [r for r in report.results if r.status is not Status.SKIPPED]
+    totals = Counter((r.mapping, r.dimension) for r in ran)
     passed = Counter((r.mapping, r.dimension) for r in report.results if r.status is Status.PASSED)
-    used = {dimension for _, dimension in totals}
+    used = {r.dimension for r in report.results}
     dimensions = [dimension for dimension in Dimension if dimension in used]
-    names = dict.fromkeys(name for name, _ in totals)
+    names = dict.fromkeys(r.mapping for r in report.results)
     return dimensions, {
         name: [Cell(passed[name, dim], totals[name, dim]) for dim in dimensions] for name in names
     }

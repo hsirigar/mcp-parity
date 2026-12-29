@@ -56,6 +56,11 @@ def _report_options(command: Callable[..., Any]) -> Callable[..., Any]:
             show_default=True,
             help="Maximum concurrent independent read-only cases. Writes stay sequential.",
         ),
+        click.option(
+            "--require-recorded",
+            is_flag=True,
+            help="In a replay, fail if a read-only case is not in the recording.",
+        ),
         click.option("--junit", "junit_path", type=_FILE, help="Write a JUnit XML report."),
         click.option("--html", "html_path", type=_FILE, help="Write a standalone HTML report."),
         click.option("--json", "json_path", type=_FILE, help="Write a JSON report."),
@@ -132,10 +137,13 @@ def check(
     junit_path: Path | None,
     only: tuple[str, ...],
     concurrency: int,
+    require_recorded: bool,
     verbose: bool,
     with_replay: bool,
 ) -> None:
     """Run the contract against both interfaces."""
+    if require_recorded and not with_replay:
+        raise click.UsageError("--require-recorded needs --replay")
     config = load_config(config_path, base_url=base_url, mcp_url=mcp_url)
     session = Session(config, only, concurrency=concurrency)
     recording = load_recording(session.config.recording) if with_replay else None
@@ -144,7 +152,9 @@ def check(
 
     async def run() -> list[CheckResult]:
         results = await run_checks(session)
-        return results + (await replay(session, recording) if recording else [])
+        if recording:
+            results += await replay(session, recording, require_recorded=require_recorded)
+        return results
 
     _finish(session, "check", run, json_path, html_path, junit_path, verbose)
 
@@ -180,6 +190,7 @@ def replay_command(
     junit_path: Path | None,
     only: tuple[str, ...],
     concurrency: int,
+    require_recorded: bool,
     verbose: bool,
     recording: Path | None,
 ) -> None:
@@ -187,7 +198,7 @@ def replay_command(
     config = load_config(config_path, base_url=base_url, mcp_url=mcp_url)
     session = Session(config, only, concurrency=concurrency)
     loaded = load_recording(recording or session.config.recording)
-    run = partial(replay, session, loaded)
+    run = partial(replay, session, loaded, require_recorded=require_recorded)
     _finish(session, "replay", run, json_path, html_path, junit_path, verbose)
 
 
