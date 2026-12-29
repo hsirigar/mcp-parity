@@ -178,8 +178,14 @@ mappings:
         expect: { outcome: not_found, must_not_contain: [other-tenant] }
 ```
 
-[examples/your-app.yaml](https://github.com/hsirigar/toolparity/blob/main/examples/your-app.yaml) shows every setting: JSON bodies, renamed arguments and
-fields, response envelopes, ignored fields, tolerances, and custom error patterns.
+[examples/your-app.yaml](https://github.com/hsirigar/toolparity/blob/main/examples/your-app.yaml)
+shows JSON bodies, renamed arguments and fields, response envelopes, ignored fields, tolerances, and
+custom error patterns. See the [configuration and schema reference](https://github.com/hsirigar/toolparity/blob/main/docs/contracts.md)
+for the comparison rules and their limits.
+
+Run `toolparity validate -c parity.yaml` before starting the servers. It resolves environment
+variables and checks the contract locally. The built-in `anonymous` identity sends no identity
+headers and cannot be redefined. Give authenticated callers a name and select them with `as`.
 
 A case without body fields sends an empty object if the OpenAPI document says that the body is required, and
 no body otherwise. With `body_arg`, one argument is the whole body. Omitting it sends no body.
@@ -332,8 +338,10 @@ The broken app refuses requests that do not come from the loopback interface. Do
   and `rest_args` and `mcp_args` where a write only works once.
 - Credentials are static headers. There is no OAuth flow; put a valid token in an environment variable.
 - MCP error outcomes depend on message text, because the protocol has no error categories for tools.
-- The schema check needs an OpenAPI document. Set `check_schema: false` without one. It does
-  not interpret every JSON Schema keyword: any difference in one that it does not know is reported.
+- The schema check needs an OpenAPI document. Set `check_schema: false` without one.
+  A missing output schema produces a note by default. Set `require_output_schema: true` on a
+  mapping to fail the check in that case. The comparison covers a
+  [subset of JSON Schema](https://github.com/hsirigar/toolparity/blob/main/docs/contracts.md#schema-comparison).
 - A passing contract covers the cases you wrote. It is not a security audit.
 
 ## Related tools
