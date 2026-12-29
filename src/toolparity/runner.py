@@ -65,6 +65,7 @@ _ASSUMED = (
     "A case without 'expect.outcome' must succeed. Check its credentials and arguments, or "
     "declare the outcome if this one is correct."
 )
+_NOT_COMPARED = "The data was not compared, because 'compare_data' is false."
 _SECURITY = {Dimension.AUTHENTICATION, Dimension.AUTHORIZATION, Dimension.TENANT_ISOLATION}
 _SCHEMA_CHECK = "tool schema matches OpenAPI"
 T = TypeVar("T")
@@ -242,6 +243,9 @@ async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResul
         if finding.hint == _OPEN_MCP and await session.uses_fastapi():
             finding.hint += _OPEN_FASTAPI
     unreachable = Outcome.TRANSPORT_ERROR in (rest.outcome, mcp.outcome)
+    notes = mcp.notes if findings else []
+    if options.compare_data is False and rest.outcome is mcp.outcome is Outcome.SUCCESS:
+        notes = [_NOT_COMPARED]  # The notes of the answer explain differences in the data.
     return CheckResult(
         id=f"{mapping.name}::{case.name}",
         mapping=mapping.name,
@@ -261,7 +265,7 @@ async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResul
         rest=rest,
         mcp=mcp,
         findings=findings,
-        notes=mcp.notes if findings else [],
+        notes=notes,
         duration_ms=elapsed_ms(started),
     )
 
@@ -291,7 +295,7 @@ def judge(case: Case, rest: Observation, mcp: Observation, options: Normalize) -
                 actual=mcp.outcome,
             )
         )
-    elif rest.outcome is Outcome.SUCCESS:
+    elif rest.outcome is Outcome.SUCCESS and options.compare_data is not False:
         already_reported = {finding.path for finding in findings if finding.code == "body"}
         findings += [
             Finding(

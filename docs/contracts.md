@@ -72,6 +72,11 @@ the result is selected or fields are ignored.
   expectations still check ignored fields.
 - `ignore_order` defaults to false. Enabling it compares arrays without dropping duplicates.
   `float_tolerance` is absolute and defaults to zero. `null_equals_missing` defaults to true.
+- `compare_data: false` is for tools that answer in prose where REST answers in JSON. Outcomes,
+  arguments, `must_not_contain` and `expect.body` are still checked, and a note says that the data
+  was not. An error that a tool returns as ordinary text, without `isError`, counts as a success and
+  would go unnoticed. If a tool does that, add its wording to `must_not_contain`, such as `"Error:"`.
+  `replay` still compares the data, because both sides come from the tool.
 - Mapping-level options extend global ignored fields and renames. Other mapping options override
   the corresponding global setting.
 

@@ -128,6 +128,22 @@ def custom_error() -> int:
     raise ToolError("E-1234 no such thing")
 
 
+@app.get("/tasks/{task_id}")
+def task(task_id: int) -> dict[str, Any]:
+    if task_id != 1:
+        raise HTTPException(404, "no such task")
+    return {"id": 1, "title": "Water the plants", "done": False}
+
+
+@mcp.tool(name="task")
+def task_tool(task_id: int) -> str:
+    if task_id == 3:
+        return "Error: there is no task 3"
+    if task_id != 1:
+        raise ToolError("not_found: no such task")
+    return "[ ] Water the plants (task 1, private note: buy fertiliser)"
+
+
 class HidesTools(Middleware):
     """Callers who may not use a tool are told that it does not exist."""
 

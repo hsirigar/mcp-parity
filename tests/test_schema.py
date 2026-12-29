@@ -402,6 +402,19 @@ def test_an_output_field_that_can_be_missing(wrap, path):
     assert codes(rest_with(output=maybe), tool({}, output=always)) == [("output_schema", path)]
 
 
+def test_outputs_are_not_compared_if_the_data_is_not():
+    openapi = rest_with(output=STRING)
+    subject = tool({}, output=INTEGER)
+    assert codes(openapi, subject) == [("output_schema", "output")]
+    assert codes(openapi, subject, normalize={"compare_data": False}) == []
+    # An output schema can still be required, and arguments are still compared.
+    strict = {"normalize": {"compare_data": False}, "require_output_schema": True}
+    assert codes(openapi, tool({}), **strict) == [("missing_output_schema", "output")]
+    assert codes(openapi, tool({"x": STRING}, output=INTEGER), **strict) == [
+        ("extra_argument", "arguments.x")
+    ]
+
+
 def test_a_field_that_can_be_null_can_also_be_missing_unless_configured_otherwise():
     nullable = {**OBJECT, "properties": {"a": OPTIONAL}}
     openapi, subject = rest_with(output=nullable), tool({}, output={**nullable, "required": []})

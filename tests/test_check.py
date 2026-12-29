@@ -338,6 +338,54 @@ def test_a_misspelled_tool_never_counts_as_forbidden(extra_url, tmp_path):
     assert asyncio.run(run_checks(session))[1].mcp.outcome is Outcome.UNCLASSIFIED_ERROR
 
 
+PROSE = """
+version: 1
+name: Prose
+target: {base_url: "http://placeholder", mcp_url: /assistant}
+normalize: {compare_data: false}
+mappings:
+  - name: task
+    rest: {path: "/tasks/{task_id}"}
+    mcp: {tool: task}
+    cases:
+      - {name: found, args: {task_id: 1}}
+      - {name: missing, args: {task_id: 2}, expect: {outcome: not_found}}
+      - {name: leak, args: {task_id: 1}, expect: {must_not_contain: [private note]}}
+      - {name: another outcome, args: {task_id: 3}, expect: {outcome: [success, not_found]}}
+      - {name: stated body, args: {task_id: 1}, expect: {body: {id: 1}}}
+"""
+
+
+LOUD = {
+    "leak": ["forbidden_content"],
+    "another outcome": ["parity_outcome"],
+    "stated body": ["body"],
+}
+
+
+def test_a_tool_that_answers_in_prose_can_be_compared_without_its_data(extra_url, tmp_path):
+    path = tmp_path / "parity.yaml"
+    path.write_text(PROSE)
+    results = check(path, extra_url)
+    schema = results["task::tool schema matches OpenAPI"]
+    assert (schema.findings, "compare_data" in schema.notes[0]) == ([], True)
+    found = results["task::found"]
+    assert (found.findings, "not compared" in found.notes[0]) == ([], True)
+    assert (results["task::missing"].findings, results["task::missing"].notes) == ([], [])
+    # Everything else still counts.
+    codes = {name: [f.code for f in results[f"task::{name}"].findings] for name in LOUD}
+    assert codes == LOUD
+
+    path.write_text(PROSE.replace("compare_data: false", ""))
+    result = check(path, extra_url)["task::found"]
+    assert [finding.code for finding in result.findings] == ["parity_data"]
+
+    # A mapping has the last word.
+    override = "normalize: {compare_data: true}\n    cases:"
+    path.write_text(PROSE.replace("cases:", override))
+    assert check(path, extra_url)["task::found"].status is Status.FAILED
+
+
 def test_a_fitting_address_of_the_openapi_document_is_suggested(extra_url, tmp_path):
     path = tmp_path / "parity.yaml"
     contract = """

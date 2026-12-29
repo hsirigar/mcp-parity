@@ -14,6 +14,9 @@ so when it does.
 - `rest.openapi_path` compares a tool with an operation whose address has fixed parts, such as `/tables/orders`
   for `/tables/{table}`. Such mappings needed `check_schema: false`. If an address fits, the failed schema
   check suggests it.
+- `normalize.compare_data: false` compares outcomes and arguments but not the data, for tools that answer in prose
+  where REST answers in JSON. `must_not_contain` and `expect.body` still apply. A note on each affected check
+  says that the data was not compared.
 
 **Changed**
 

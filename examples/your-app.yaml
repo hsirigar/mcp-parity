@@ -35,6 +35,7 @@ normalize: # can also be set per mapping
   ignore_order: false
   null_equals_missing: true
   float_tolerance: 0
+  # compare_data: false # if a tool answers in prose, compare only outcomes and arguments
 
 mappings: # required
   - name: get_item

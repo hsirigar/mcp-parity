@@ -45,6 +45,16 @@ def test_changed_backend_reports_output_error_and_schema_changes(regressed_url, 
     }
 
 
+def test_replay_compares_the_data_of_a_tool_even_if_rest_answers_differently(
+    regressed_url, recording_path
+):
+    changed = session(regressed_url)
+    changed.config.normalize.compare_data = False
+    results = asyncio.run(replay(changed, load_recording(recording_path)))
+    codes = {f.code for result in results for f in result.findings}
+    assert codes == {"output_change", "schema_change", "outcome_change"}
+
+
 def test_recordings_contain_no_credentials(recording_path):
     text = recording_path.read_text()
     for forbidden in ("demo-acme", "demo-globex", "not-a-valid-token", "Bearer", "uthorization"):

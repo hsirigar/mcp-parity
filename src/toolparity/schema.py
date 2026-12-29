@@ -162,6 +162,9 @@ def compare_with_operation(
             findings.append(Finding(code="missing_output_schema", message=message, path="output"))
         elif notes is not None:
             notes.append(message)
+    elif options.compare_data is False:
+        if notes is not None:
+            notes.append("Output comparison skipped, because 'compare_data' is false.")
     else:
         findings += _compare_outputs(rest_output, mcp_output, options)
     return findings

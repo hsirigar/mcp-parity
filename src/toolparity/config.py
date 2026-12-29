@@ -180,6 +180,9 @@ class Normalize(StrictModel):
     ignore_order: bool | None = None
     null_equals_missing: bool | None = None
     float_tolerance: Annotated[float, Field(ge=0)] | None = None
+    # False if REST and MCP answer differently on purpose, for example with JSON and with prose.
+    # Everything except the data is still checked.
+    compare_data: bool | None = None
 
     def merged_with(self, other: "Normalize") -> "Normalize":
         overrides = other.model_dump(exclude_none=True)
