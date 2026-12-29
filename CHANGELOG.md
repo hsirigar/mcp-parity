@@ -3,7 +3,7 @@
 Notable changes to ToolParity. Before 1.0, a minor or patch release can make a check stricter. This file says
 so when it does.
 
-## Unreleased
+## 0.1.4 (unreleased)
 
 **Security**
 
@@ -13,23 +13,6 @@ so when it does.
 - The values of a list in such a field, such as `"api_key": ["a", "b"]`, are removed as well. They were in the
   reports and also in recordings. Make a recording again if it contains such a list: the old one holds the
   values, and `replay` reports them as changed.
-
-**Stricter**
-
-- The schema check reads JSON under every name that OpenAPI documents use for it, such as `*/*`,
-  `application/json; charset=utf-8` and `application/hal+json`. Before, it only knew `application/json`. With
-  any other name it passed without comparing the outputs, and reported the fields of a request body as
-  arguments that REST does not accept.
-
-**Fixed**
-
-- The schema check understands a request body that can be null, such as `body: Order | None` in FastAPI. It
-  reported every field of it as an argument that REST does not accept. No field of such a body has to be
-  required by the tool, which can also accept null for a field that the body itself requires.
-- A recording that is not UTF-8 text ends `replay` with exit code 2 and says so. It looked like a crash of
-  ToolParity, with exit code 4.
-
-## 0.1.4 (2026-12-28)
 
 **Stricter**
 
@@ -51,6 +34,10 @@ so when it does.
 - Timestamps that differ by less than a microsecond are different. Everything after the sixth digit was
   ignored, also in recordings. **If the application sends nanoseconds, record again**, or `replay` reports
   every such timestamp as changed.
+- The schema check reads JSON under every name that OpenAPI documents use for it, such as `*/*`,
+  `application/json; charset=utf-8` and `application/hal+json`. Before, it only knew `application/json`. With
+  any other name it passed without comparing the outputs, and reported the fields of a request body as
+  arguments that REST does not accept.
 
 **Fixed**
 
@@ -68,6 +55,11 @@ so when it does.
   They were printed as they are, so a response could change colours or hide lines of the report.
 - With a `float_tolerance`, a large id written as an integer by one interface and as a decimal number by the
   other could be equal to its neighbour. Integers are now compared exactly in that case too.
+- The schema check understands a request body that can be null, such as `body: Order | None` in FastAPI. It
+  reported every field of it as an argument that REST does not accept. No field of such a body has to be
+  required by the tool, which can also accept null for a field that the body itself requires.
+- A recording that is not UTF-8 text ends `replay` with exit code 2 and says so. It looked like a crash of
+  ToolParity, with exit code 4.
 
 ## 0.1.3 (2026-12-28)
 
