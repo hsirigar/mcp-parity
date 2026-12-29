@@ -215,7 +215,7 @@ Both answers become an *outcome* (`success`, `unauthenticated`, `forbidden`, `no
 - **REST** outcomes come from the HTTP status.
 - **MCP** tool errors are plain text, so outcomes come from patterns. Argument errors of the common SDKs
   and messages such as `not_found: ...` or `forbidden: ...` are recognised. Add others to
-  `error_patterns`.
+  `error_patterns`. The same applies if a server rejects a call with a protocol error (JSON-RPC).
 - **Data** is compared by meaning: key order, `5` and `5.0`, equal instants in different time zones, and
   null and missing fields are the same. `"5"` and `5` are not, and neither are two 64-bit ids that differ
   only in the last digit.

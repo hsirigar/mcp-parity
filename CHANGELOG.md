@@ -27,6 +27,9 @@ so when it does.
 
 **Fixed**
 
+- If a server rejects a call with a protocol error, as the rate limiter of FastMCP does, the message decides the
+  outcome, and `error_patterns` apply. ToolParity said that MCP did not answer, so such a case could never pass,
+  and ended with exit code 3. A lost connection still never counts as an answer.
 - The broken demo starts with FastMCP 4.2.12, which refuses to register a tool with a parameter that comes only
   from FastAPI's `Depends()`. Its tool now takes the caller as an ordinary argument, which is the same mistake.
 - `error_patterns` apply if a server hides a tool by saying that it does not exist. The report recommended this,

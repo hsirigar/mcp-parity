@@ -15,7 +15,7 @@ mapping, tool schema and identity. Only a live run can verify the server's curre
 | `timeout_seconds` | Positive request timeout, default 10. |
 | `identities` | Named callers. Each can specify `bearer_token`, `headers`, `rest_headers`, `mcp_headers` and `public_headers`. |
 | `discovery_identity` | Caller for OpenAPI and MCP discovery. Defaults to `anonymous`. Cross-origin OpenAPI requests omit identity headers. |
-| `error_patterns` | Ordered regular expressions and error outcomes for MCP tool errors. Custom rules precede built-in rules. They also apply if a server hides a tool from a caller by saying that it does not exist, provided that `discovery_identity` can see the tool. |
+| `error_patterns` | Ordered regular expressions and error outcomes for MCP tool errors, and for protocol errors with which a server rejects a call. Custom rules precede built-in rules. They also apply if a server hides a tool from a caller by saying that it does not exist, provided that `discovery_identity` can see the tool. |
 | `normalize` | Comparison options shared by mappings. |
 | `redact_fields` | Names of response fields to hide in reports and recordings, in addition to names such as `password` and `api_keys`. Case is ignored. |
 | `recording` | Recording path relative to the contract file. Defaults to `recordings/baseline.json`. |

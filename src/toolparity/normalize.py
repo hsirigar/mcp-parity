@@ -50,6 +50,9 @@ _UNKNOWN_TOOL = re.compile(r"\bUnknown tool\b|\bTool \S+ (not found|disabled)", 
 _BLOCK_METADATA = {"type", "mimeType", "data", "blob"}
 _PROTOCOL_META = ("fastmcp", "io.modelcontextprotocol/")
 GATEWAY_STATUSES = {401, 403, 429}
+_INVALID_PARAMS, _INTERNAL_ERROR = -32602, -32603
+# Not JSON, not a request, and no such method. These are about the protocol, not about the tool.
+_PROTOCOL_ERRORS = {-32700, -32600, -32601}
 _MISSING = object()
 
 
@@ -215,12 +218,20 @@ def observe_mcp(
                 http_status=reply.http_status,
                 message=f"the MCP endpoint answered HTTP {reply.http_status}",
             )
-        if reply.rpc_code == -32602:
-            # The same code covers a tool that does not exist, which is not the caller's fault.
-            # Only the user can know that this server hides tools, so no default pattern applies.
+        answered = reply.answered and reply.rpc_code not in _PROTOCOL_ERRORS
+        if answered or reply.rpc_code == _INVALID_PARAMS:
             text = reply.error or ""
             unknown = bool(_UNKNOWN_TOOL.search(text))
-            outcome = outcome_from_text(text, patterns) if unknown else Outcome.INVALID_INPUT
+            if unknown:
+                # This is not the caller's fault. Only the user can know that this server hides
+                # tools, so no default pattern applies.
+                outcome = outcome_from_text(text, patterns)
+            elif reply.rpc_code == _INVALID_PARAMS:
+                outcome = Outcome.INVALID_INPUT
+            else:
+                outcome = outcome_from_text(text, [*patterns, *DEFAULT_ERROR_PATTERNS])
+                if outcome is Outcome.UNCLASSIFIED_ERROR and reply.rpc_code == _INTERNAL_ERROR:
+                    outcome = Outcome.SERVER_ERROR
             return Observation(outcome=outcome, message=text, raw=text, unknown_tool=unknown)
         return Observation(outcome=Outcome.TRANSPORT_ERROR, message=reply.error)
 
