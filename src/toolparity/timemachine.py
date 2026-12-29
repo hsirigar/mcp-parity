@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from toolparity import __version__
 from toolparity.compare import MISSING, compare
-from toolparity.config import Mapping
+from toolparity.config import Mapping, ParityConfig
 from toolparity.errors import ConfigError, TargetError
 from toolparity.models import (
     CheckResult,
@@ -152,8 +152,9 @@ def save_recording(recording: Recording, path: Path) -> None:
 def load_recording(path: Path) -> Recording:
     try:
         recording = Recording.model_validate_json(path.read_text(encoding="utf-8"))
-        for tool in recording.tools.values():
-            Tool.model_validate(tool)
+        for name, tool in recording.tools.items():
+            if Tool.model_validate(tool).name != name:
+                raise ConfigError(f"{path} is not a valid recording: mismatched tool name")
         return recording
     except OSError as exc:
         raise ConfigError(
@@ -167,9 +168,9 @@ def load_recording(path: Path) -> Recording:
         ) from None
 
 
-async def replay(session: Session, recording: Recording) -> list[CheckResult]:
-    """Repeat recorded calls and report changes in schemas, outcomes, and results."""
-    mappings = {mapping.name: mapping for mapping in session.config.mappings}
+def validate_recording(config: ParityConfig, recording: Recording) -> None:
+    """Check the whole recording against the contract before making any requests."""
+    mappings = {mapping.name: mapping for mapping in config.mappings}
     # A recording is a plain file. It must not be able to trigger calls the config forbids.
     for call in recording.calls:
         mapping = mappings.get(call.mapping)
@@ -181,8 +182,13 @@ async def replay(session: Session, recording: Recording) -> list[CheckResult]:
         # Without its schema, a tool would escape the safety check of its current version.
         if call.tool not in recording.tools:
             raise ConfigError(f"the recording has no schema for the tool '{call.tool}'")
-        session.config.identity(call.identity)
+        config.identity(call.identity)
 
+
+async def replay(session: Session, recording: Recording) -> list[CheckResult]:
+    """Repeat recorded calls and report changes in schemas, outcomes, and results."""
+    validate_recording(session.config, recording)
+    mappings = {mapping.name: mapping for mapping in session.config.mappings}
     tools = await session.list_tools()
     results: list[CheckResult] = []
     blocked: dict[str, Finding] = {}

@@ -23,7 +23,13 @@ from toolparity.models import CheckResult
 from toolparity.reporting import html, junit, terminal
 from toolparity.reporting.terminal import escape
 from toolparity.runner import Session, run_checks
-from toolparity.timemachine import load_recording, record, replay, save_recording
+from toolparity.timemachine import (
+    load_recording,
+    record,
+    replay,
+    save_recording,
+    validate_recording,
+)
 
 _FILE = click.Path(dir_okay=False, path_type=Path)
 
@@ -88,6 +94,26 @@ def main() -> None:
 
 @main.command()
 @_target_options
+@click.option("--replay", "with_replay", is_flag=True, help="Also validate the recording.")
+def validate(
+    config_path: Path, base_url: str | None, mcp_url: str | None, with_replay: bool
+) -> None:
+    """Validate a contract locally without contacting either interface."""
+    config = load_config(config_path, base_url=base_url, mcp_url=mcp_url)
+    cases = sum(len(mapping.cases) for mapping in config.mappings)
+    schemas = sum(mapping.check_schema for mapping in config.mappings)
+    if not cases and not schemas and not with_replay:
+        raise ConfigError("there is nothing to run: no mapping has cases or schema checks")
+    summary = f"{len(config.mappings)} mappings, {cases} cases, {schemas} schema checks"
+    if with_replay:
+        recording = load_recording(config.recording)
+        validate_recording(config, recording)
+        summary += f", {len(recording.calls)} recorded calls"
+    click.echo(f"Valid contract ({summary})")
+
+
+@main.command()
+@_target_options
 @_report_options
 @click.option("--replay", "with_replay", is_flag=True, help="Also replay the recording.")
 def check(
@@ -105,6 +131,8 @@ def check(
     config = load_config(config_path, base_url=base_url, mcp_url=mcp_url)
     session = Session(config, only)
     recording = load_recording(session.config.recording) if with_replay else None
+    if recording:
+        validate_recording(config, recording)
 
     async def run() -> list[CheckResult]:
         results = await run_checks(session)

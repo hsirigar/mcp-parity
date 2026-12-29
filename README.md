@@ -111,6 +111,7 @@ You need [uv](https://docs.astral.sh/uv/).
 git clone https://github.com/hsirigar/toolparity.git
 cd toolparity
 uv sync
+uv run toolparity validate --replay
 uv run scripts/demo.sh
 ```
 
@@ -219,6 +220,7 @@ Both answers become an *outcome* (`success`, `unauthenticated`, `forbidden`, `no
 ### Commands
 
 ```bash
+toolparity validate --config parity.yaml [--replay]
 toolparity check  --config parity.yaml [--replay]
 toolparity record --config parity.yaml [--output recording.json]
 toolparity replay --config parity.yaml [--recording recording.json]
@@ -231,7 +233,9 @@ toolparity replay --config parity.yaml [--recording recording.json]
 | `--json`, `--html`, `--junit` | Write the report to a file. All formats show the same results |
 | `--verbose`, `-v` | List every check, not just failures |
 
-`record` only accepts the target options.
+`validate --replay` additionally checks the local recording against the contract. Tool availability
+and current server annotations are checked at replay time. `record` accepts the target options
+and `--output`.
 
 | Exit code | Meaning |
 | --- | --- |

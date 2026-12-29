@@ -44,6 +44,22 @@ def test_passing_contract_exits_with_0(fixed_url):
     assert "34 checks: 34 passed, 0 failed" in result.stdout
 
 
+def test_validate_is_offline_and_checks_recording_compatibility(tmp_path):
+    runner = CliRunner()
+    args = ["validate", "--base-url", "http://127.0.0.1:1", "--replay", "-c"]
+    result = runner.invoke(main, [*args, str(CONTRACT)])
+    assert result.exit_code == 0, result.output
+    assert "30 cases, 4 schema checks, 30 recorded calls" in result.output
+    path = tmp_path / "parity.yaml"
+    contract = CONTRACT.read_text().replace("read_only: true", "read_only: false", 1)
+    path.write_text(
+        contract.replace("recordings/demo-orders.json", str(load_config(CONTRACT).recording))
+    )
+    result = runner.invoke(main, [*args, str(path)])
+    assert result.exit_code == 2 and "does not designate as read-only" in result.output
+    assert runner.invoke(main, ["validate", "-c", str(path)]).exit_code == 0
+
+
 def test_failing_contract_exits_with_1_and_all_reports_agree(broken_url, tmp_path):
     json_path, html_path = tmp_path / "out/report.json", tmp_path / "out/report.html"
     result = run(
