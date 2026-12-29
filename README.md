@@ -21,6 +21,36 @@ accepts what the MCP tool next to it rejects, and saves a memo with a misspelled
 The recording takes a minute and shows real output of the [demo applications](#the-demo-applications), one of
 which is [broken on purpose](https://github.com/hsirigar/toolparity/blob/main/demo/broken.py).
 
+## Quickstart
+
+You need [uv](https://docs.astral.sh/uv/).
+
+```bash
+git clone https://github.com/hsirigar/toolparity.git
+cd toolparity
+uv sync
+uv run toolparity validate --replay
+uv run scripts/demo.sh
+```
+
+The script takes a few seconds. It checks a broken and a fixed version of the same API against one
+contract, then records the fixed version and replays it against a later release. To present it in about
+60 seconds, run `PAUSE=12 uv run scripts/demo.sh`.
+
+To take the steps yourself, start the demo apps in two terminals:
+
+```bash
+uv run python -m demo broken   # http://127.0.0.1:8001, intentionally vulnerable
+uv run python -m demo fixed    # http://127.0.0.1:8002
+```
+
+and run the contract in a third:
+
+```bash
+uv run toolparity check --config parity.yaml --base-url http://127.0.0.1:8001   # exit code 1
+uv run toolparity check --config parity.yaml --base-url http://127.0.0.1:8002   # exit code 0
+```
+
 ## Tried on a real application
 
 [Memos](https://github.com/usememos/memos) is a note-taking application, written in Go by other people, with
@@ -102,36 +132,6 @@ toolparity check --config examples/memos.yaml    # exit code 1
 
 Agreement is not enough. Security cases must declare the correct outcome, so two interfaces that share
 the same authorization bug still fail.
-
-## Quickstart
-
-You need [uv](https://docs.astral.sh/uv/).
-
-```bash
-git clone https://github.com/hsirigar/toolparity.git
-cd toolparity
-uv sync
-uv run toolparity validate --replay
-uv run scripts/demo.sh
-```
-
-The script takes a few seconds. It checks a broken and a fixed version of the same API against one
-contract, then records the fixed version and replays it against a later release. To present it in about
-60 seconds, run `PAUSE=12 uv run scripts/demo.sh`.
-
-To take the steps yourself, start the demo apps in two terminals:
-
-```bash
-uv run python -m demo broken   # http://127.0.0.1:8001, intentionally vulnerable
-uv run python -m demo fixed    # http://127.0.0.1:8002
-```
-
-and run the contract in a third:
-
-```bash
-uv run toolparity check --config parity.yaml --base-url http://127.0.0.1:8001   # exit code 1
-uv run toolparity check --config parity.yaml --base-url http://127.0.0.1:8002   # exit code 0
-```
 
 ## Test your own application
 
@@ -388,7 +388,7 @@ Issues and pull requests are welcome.
 2. Add a test. Integration tests use real servers; please do not mock REST or MCP.
 3. For a new kind of defect, add it to `demo/broken.py` with a `DEFECT` comment, extend `parity.yaml`,
    and list the check in `tests/test_check.py`, which requires the exact set of failures.
-4. Run the three commands above.
+4. Run the tests, `ruff` and `mypy` as shown above.
 
 ### Security
 
