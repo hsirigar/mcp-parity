@@ -185,46 +185,74 @@ async def replay(session: Session, recording: Recording) -> list[CheckResult]:
 
     tools = await session.list_tools()
     results: list[CheckResult] = []
-    unusable: set[str] = set()
+    blocked: dict[str, Finding] = {}
     for mapping in mappings.values():
-        if mapping.read_only and mapping.mcp.tool in recording.tools:
-            old = Tool.model_validate(recording.tools[mapping.mcp.tool])
-            new = tools.get(mapping.mcp.tool)
-            if new is None or _declared_unsafe(new):
-                unusable.add(mapping.mcp.tool)
-            if session.wants(f"replay::{mapping.name}::tool schema"):
+        name = mapping.mcp.tool
+        if not mapping.read_only or name not in recording.tools:
+            continue
+        new = tools.get(name)
+        if new is None:
+            blocked[name] = Finding(
+                code="tool_removed", message=f"Cannot replay '{name}' because it no longer exists."
+            )
+        elif reason := _declared_unsafe(new):
+            blocked[name] = Finding(
+                code="tool_unsafe", message=f"Cannot replay '{name}': {reason}."
+            )
+        if session.wants(f"replay::{mapping.name}::tool schema"):
+            if new is None or name in blocked:
+                results.append(_blocked_result(mapping, blocked[name]))
+            else:
+                old = Tool.model_validate(recording.tools[name])
                 # The recorded side was redacted too, which can affect a word such as "string".
-                if new is not None:
-                    new = Tool.model_validate(_redacted(session, new))
-                results.append(_replay_schema(mapping, old, new))
-    for call in recording.calls:
-        if call.tool not in unusable and session.wants(f"replay::{call.mapping}::{call.name}"):
-            results.append(await _replay_call(session, mappings[call.mapping], call))
+                clean = Tool.model_validate(_redacted(session, new))
+                results.append(_replay_schema(mapping, old, clean))
+
+    async def execute(call: RecordedCall) -> CheckResult:
+        mapping = mappings[call.mapping]
+        if call.tool in blocked:
+            return _blocked_result(mapping, blocked[call.tool], call)
+        return await _replay_call(session, mapping, call)
+
+    selected = [
+        call for call in recording.calls if session.wants(f"replay::{call.mapping}::{call.name}")
+    ]
+    results += [await execute(call) for call in selected]
     return results
 
 
-def _replay_schema(mapping: Mapping, old: Tool, new: Tool | None) -> CheckResult:
-    findings: list[Finding] = []
-    notes: list[str] = []
-    if new is None:
-        message = f"Tool '{old.name}' no longer exists. Its recorded calls were not replayed."
-        findings.append(Finding(code="tool_removed", message=message))
-    elif reason := _declared_unsafe(new):
-        message = f"Recorded calls were not replayed: {reason}."
-        findings.append(Finding(code="tool_unsafe", message=message))
-    else:
-        changes = compare_tool_versions(old, new)
-        findings, notes = changes.breaking, changes.compatible
+def _blocked_result(
+    mapping: Mapping, problem: Finding, call: RecordedCall | None = None
+) -> CheckResult:
+    """A selected call must fail even when --only excludes the schema check."""
+    name = call.name if call else "tool schema"
+    return CheckResult(
+        id=f"replay::{mapping.name}::{name}",
+        mapping=mapping.name,
+        name=name,
+        kind=Kind.REPLAY,
+        dimension=Dimension.REGRESSION,
+        status=Status.FAILED,
+        tool=mapping.mcp.tool,
+        identity=call.identity if call else None,
+        args=call.args if call else {},
+        recorded=call.observation() if call else None,
+        findings=[problem],
+    )
+
+
+def _replay_schema(mapping: Mapping, old: Tool, new: Tool) -> CheckResult:
+    changes = compare_tool_versions(old, new)
     return CheckResult(
         id=f"replay::{mapping.name}::tool schema",
         mapping=mapping.name,
         name="tool schema",
         kind=Kind.REPLAY,
         dimension=Dimension.REGRESSION,
-        status=Status.FAILED if findings else Status.PASSED,
+        status=Status.FAILED if changes.breaking else Status.PASSED,
         tool=old.name,
-        findings=findings,
-        notes=notes,
+        findings=changes.breaking,
+        notes=changes.compatible,
     )
 
 

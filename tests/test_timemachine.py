@@ -1,5 +1,6 @@
 import asyncio
 import json
+import time
 
 import httpx2
 import pytest
@@ -139,7 +140,12 @@ def test_an_edited_recording_cannot_call_other_tools(extra_url, safety, tmp_path
     data["tools"] = {"write": data["tools"]["echo"] | {"name": "write"}}
     path.write_text(json.dumps(data))
     results = asyncio.run(replay(session(extra_url, safety), load_recording(path)))
-    assert [result.status for result in results] == [Status.FAILED]
+    assert [result.name for result in results] == ["tool schema", "echoes"]
+    assert all(result.status == Status.FAILED for result in results)
+    assert all(result.findings[0].code == "tool_unsafe" for result in results)
+    filtered = Session(load_config(safety, base_url=extra_url), ("echoes",))
+    [blocked] = asyncio.run(replay(filtered, load_recording(path)))
+    assert blocked.status == Status.FAILED and blocked.findings[0].code == "tool_unsafe"
     assert httpx2.get(f"{extra_url}/healthz").json() == {"writes": []}
 
 
@@ -181,3 +187,29 @@ def test_a_header_value_can_be_any_word(fixed_url, regressed_url, broken_url, tm
         seen[name] = [(r.id, r.kind, r.status, len(r.findings)) for r in report.results]
     assert seen["words"] == seen["plain"]
     assert {status for _, _, status, _ in seen["plain"]} == {Status.PASSED, Status.FAILED}
+
+
+def test_selected_call_on_a_removed_tool_cannot_vanish(fixed_url):
+    config = load_config(CONTRACT, environ={}, base_url=fixed_url)
+    recording = load_recording(config.recording)
+    # Model an older deployment in which one of two selected tools had a different name.
+    previous = "legacy_order_status"
+    current = "get_order_status"
+    mapping = next(item for item in config.mappings if item.mcp.tool == current)
+    mapping.mcp.tool = previous
+    recording.tools[previous] = recording.tools.pop(current) | {"name": previous}
+    for call in recording.calls:
+        if call.tool == current:
+            call.tool = previous
+    assert sum(call.name == "unknown order" for call in recording.calls) == 2
+    session = Session(config, ("unknown order",))
+    started = time.perf_counter()
+    results = asyncio.run(replay(session, recording))
+    report = session.report("replay", started, results)
+    assert report.exit_code == 1, [(r.id, r.status) for r in report.results]
+    assert [(r.mapping, r.status) for r in results] == [
+        ("get_order", Status.PASSED),
+        ("get_order_status", Status.FAILED),
+    ]
+    assert results[1].findings[0].code == "tool_removed"
+    assert results[1].mcp is None

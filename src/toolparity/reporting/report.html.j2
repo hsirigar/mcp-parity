@@ -154,7 +154,7 @@
   {% if not replayed %}
   <p class="muted">No recording was replayed in this run. Use <code>toolparity check --replay</code> to include one.</p>
   {% else %}
-  <p class="muted">{{ replayed | length }} recorded checks replayed, {{ replay_problems | length }} changed.</p>
+  <p class="muted">{{ replayed | length }} replay checks selected, {{ replay_problems | length }} failed or could not run.</p>
   {% for result in replay_problems %}{{ details(result) }}{% endfor %}
   {% endif %}
 

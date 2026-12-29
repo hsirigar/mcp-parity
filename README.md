@@ -264,6 +264,7 @@ assumes that nobody does, because otherwise almost every new field would count a
 
 - **Read-only.** Only mappings marked `read_only: true` are recorded or replayed. A tool whose own
   annotations say otherwise is refused, and editing a recording cannot get around either rule.
+  Every selected call to a missing or unsafe tool fails, even if `--only` excludes the schema check.
 - **No credentials.** Recordings store the *name* of an identity, never its headers. If a tool returns the
   value of a configured header, it is redacted, unless the header is listed in `public_headers` or the
   value is shorter than six characters. Sensitive field names, bearer tokens, and JWTs are redacted too.
