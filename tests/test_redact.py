@@ -186,3 +186,8 @@ def test_only_text_and_data_of_the_application_are_searched():
     assert "contract" not in rest
     assert "secret-1" not in rest
     assert "secret-1" in repr(result)
+
+
+def test_list_values_under_a_sensitive_key_are_hidden():
+    redactor = Redactor(load_config(CONTRACT, environ={}))
+    assert "synthetic-value" not in str(redactor.scrub({"api_key": ["synthetic-value"]}))

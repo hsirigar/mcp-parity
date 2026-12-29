@@ -9,7 +9,8 @@ so when it does.
 
 - If a field such as `api_key` or `password` had different values in REST and MCP, or not the expected one, a
   report showed them. They were removed from the responses, but not from the finding about the difference. This
-  affects the terminal, JSON and HTML reports of `check`. Recordings and `replay` were not affected.
+  affects the terminal, JSON and HTML reports of `check`, including results that start with an array.
+  Recordings and `replay` were not affected by this finding display issue.
 - The values of a list in such a field, such as `"api_key": ["a", "b"]`, are removed as well. They were in the
   reports and also in recordings. Make a recording again if it contains such a list: the old one holds the
   values, and `replay` reports them as changed.

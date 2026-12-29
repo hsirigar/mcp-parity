@@ -86,9 +86,10 @@ class Redactor:
     def _finding(self, finding: Finding) -> Finding:
         """The two values stand alone here. Only the path tells which field they come from."""
         clean = self._model(finding)
-        path = finding.path or ""
-        if path.startswith("$."):  # Other paths lead to a schema, which contains no values.
-            name = without_indexes(path).rpartition(".")[2]
+        # A response may itself be an array, as in $[0].password.
+        path = without_indexes(finding.path or "")
+        if path.startswith("$."):  # Other paths describe schemas.
+            name = path.rpartition(".")[2]
             clean.expected = self._field(name, finding.expected)
             clean.actual = self._field(name, finding.actual)
         return clean

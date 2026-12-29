@@ -274,3 +274,31 @@ def test_a_response_cannot_control_the_terminal():
         assert not re.search(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", shown)
         assert r"a\x1b[2J\x1b]0;title\x07\x0d\x08\x7f\x9b1mz" in shown
         assert "first" in shown
+
+
+def test_differences_in_a_root_array_do_not_expose_passwords(extra_url, tmp_path):
+    # /keys and the keys tool in tests/extra_app.py each return a rows array.
+    mapping = {
+        "name": "keys",
+        "rest": {"path": "/keys", "result_path": "rows"},
+        "mcp": {"tool": "keys", "result_path": "rows"},
+        "check_schema": False,
+        "cases": [{"name": "list"}],
+    }
+    config = {
+        "version": 1,
+        "name": "Synthetic rows",
+        "target": {"base_url": extra_url, "mcp_url": "/assistant"},
+        "mappings": [mapping],
+    }
+    path = tmp_path / "parity.yaml"
+    path.write_text(json.dumps(config), encoding="utf-8")
+    args = ["check", "-c", str(path)]
+    for fmt in ("json", "html", "junit"):
+        args.extend([f"--{fmt}", str(tmp_path / fmt)])
+    run = CliRunner().invoke(main, args)
+    assert run.exit_code == 1, run.output
+    outputs = {fmt: (tmp_path / fmt).read_text() for fmt in ("json", "html", "junit")}
+    outputs["terminal"] = run.output
+    assert "$[0].password" in outputs["json"]
+    assert [fmt for fmt, text in outputs.items() if "word-of-" in text] == []
