@@ -1,8 +1,9 @@
 """The compatibility matrix shown in the terminal and HTML reports."""
 
+from collections import Counter
 from dataclasses import dataclass
 
-from toolparity.models import CheckResult, Dimension, Report, Status
+from toolparity.models import Dimension, Report, Status
 
 # Short enough for nine columns to fit an 80-column terminal.
 SHORT_LABELS = {
@@ -35,17 +36,11 @@ class Cell:
 
 def build_matrix(report: Report) -> tuple[list[Dimension], dict[str, list[Cell]]]:
     """Rows are mappings, columns are the dimensions that were tested."""
-    used = {result.dimension for result in report.results}
+    totals = Counter((r.mapping, r.dimension) for r in report.results)
+    passed = Counter((r.mapping, r.dimension) for r in report.results if r.status is Status.PASSED)
+    used = {dimension for _, dimension in totals}
     dimensions = [dimension for dimension in Dimension if dimension in used]
-    names = list(dict.fromkeys(result.mapping for result in report.results))
+    names = dict.fromkeys(name for name, _ in totals)
     return dimensions, {
-        name: [
-            _cell([r for r in report.results if r.mapping == name and r.dimension is dimension])
-            for dimension in dimensions
-        ]
-        for name in names
+        name: [Cell(passed[name, dim], totals[name, dim]) for dim in dimensions] for name in names
     }
-
-
-def _cell(results: list[CheckResult]) -> Cell:
-    return Cell(sum(result.status is Status.PASSED for result in results), len(results))

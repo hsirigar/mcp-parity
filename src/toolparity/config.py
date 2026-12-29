@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections import Counter
 from collections.abc import Iterator
 from collections.abc import Mapping as MappingABC
 from pathlib import Path
@@ -324,8 +325,8 @@ class Mapping(StrictModel):
     def _check(self) -> Self:
         if self.require_output_schema and not self.check_schema:
             raise ValueError("'require_output_schema' needs 'check_schema: true'")
-        names = [case.name for case in self.cases]
-        if duplicates := {name for name in names if names.count(name) > 1}:
+        counts = Counter(case.name for case in self.cases)
+        if duplicates := [name for name, count in counts.items() if count > 1]:
             raise ValueError(f"duplicate case names: {sorted(duplicates)}")
         for case in self.cases:
             sent = {self.rest.arg_names.get(arg, arg) for arg in case.for_rest}
@@ -377,8 +378,8 @@ class ParityConfig(StrictModel):
                 "'anonymous' is reserved for requests without credentials. "
                 "Choose another identity name and select it with 'as'."
             )
-        names = [mapping.name for mapping in self.mappings]
-        if duplicates := {name for name in names if names.count(name) > 1}:
+        counts = Counter(mapping.name for mapping in self.mappings)
+        if duplicates := [name for name, count in counts.items() if count > 1]:
             raise ValueError(f"duplicate mapping names: {sorted(duplicates)}")
         used = {case.identity for mapping in self.mappings for case in mapping.cases}
         if unknown := (used | {self.discovery_identity}) - {*self.identities, ANONYMOUS}:
