@@ -96,6 +96,18 @@ def test_unquoted_dates_stay_text(tmp_path):
     assert load_config(path).mappings[0].cases[0].args == {"id": 1, "day": "2026-01-01"}
 
 
+def test_duplicate_names_and_inconsistent_schema_settings(tmp_path):
+    mapping = {"name": "orders", "rest": {"path": "/orders"}, "mcp": {"tool": "orders"}}
+    with pytest.raises(ConfigError, match="duplicate mapping names"):
+        load_config(write(tmp_path, mappings=[mapping, mapping]))
+    duplicate = mapping | {"cases": [{"name": "read"}, {"name": "read"}]}
+    with pytest.raises(ConfigError, match="duplicate case names"):
+        load_config(write(tmp_path, mappings=[duplicate]))
+    conflict = mapping | {"check_schema": False, "require_output_schema": True}
+    with pytest.raises(ConfigError, match="require_output_schema"):
+        load_config(write(tmp_path, mappings=[conflict]))
+
+
 def test_arguments_can_differ_per_interface(tmp_path):
     case = {"args": {"soft": True}, "rest_args": {"id": 1}, "mcp_args": {"id": 2}}
     parsed = load_config(write(tmp_path, case=case)).mappings[0].cases[0]

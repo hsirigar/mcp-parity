@@ -314,6 +314,7 @@ class Mapping(StrictModel):
     # Only tools explicitly marked read-only are recorded or replayed.
     read_only: bool = False
     check_schema: bool = True
+    require_output_schema: bool = False
     # MCP arguments that intentionally have no REST counterpart, or the reverse.
     schema_ignore: list[str] = Field(default_factory=list)
     normalize: Normalize = Field(default_factory=Normalize)
@@ -321,6 +322,8 @@ class Mapping(StrictModel):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
+        if self.require_output_schema and not self.check_schema:
+            raise ValueError("'require_output_schema' needs 'check_schema: true'")
         names = [case.name for case in self.cases]
         if duplicates := {name for name in names if names.count(name) > 1}:
             raise ValueError(f"duplicate case names: {sorted(duplicates)}")

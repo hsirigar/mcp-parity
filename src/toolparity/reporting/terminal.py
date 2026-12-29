@@ -11,7 +11,7 @@ from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
-from toolparity.models import CheckResult, Finding, Observation, Report, Status
+from toolparity.models import CheckResult, Finding, Kind, Observation, Report, Status
 from toolparity.reporting.matrix import SHORT_LABELS, build_matrix
 
 _STYLES = {
@@ -45,14 +45,17 @@ def render(report: Report, console: Console, *, verbose: bool = False) -> None:
     console.print(_matrix(report))
     if verbose:
         console.print(_all_results(report))
+    unseen_notes = 0
     for result in report.results:
         if result.findings or (verbose and result.notes):
             console.print(_details(result))
-    notes = sum(len(result.notes) for result in report.results)
-    if notes and not verbose:
-        console.print(
-            f"[dim]{notes} note(s) that do not fail a check; use --verbose to see them.[/dim]"
-        )
+        elif result.kind is Kind.SCHEMA:
+            for note in result.notes:
+                console.print(Text(visible(f"{result.mapping}: {note}"), style="yellow"))
+        else:
+            unseen_notes += len(result.notes)
+    if unseen_notes:
+        console.print(f"[dim]{unseen_notes} more note(s). Use --verbose to see them.[/dim]")
     console.print(_summary(report))
 
 

@@ -122,4 +122,6 @@ def test_a_yaml_document_on_another_host_is_read_without_credentials(tmp_path, e
     code, texts = run(tmp_path, extra_url, f"http://{files}/openapi.yaml")
     # The tool has no output schema, so there is nothing that could differ.
     assert (code, json.loads(texts[1])["results"][0]["status"]) == (0, "passed")
+    for text in texts:
+        assert "Output comparison skipped" in text
     assert Files.seen == [("/openapi.yaml", None)]

@@ -44,6 +44,8 @@ mappings: # required
       result_path: data # where the result is inside an envelope
     mcp: { tool: get_item }
     read_only: true # allows recording and replay
+    check_schema: true # compare the declared interfaces
+    require_output_schema: false # set true to fail if either output schema is unavailable
     cases:
       - name: admin reads an item
         as: admin

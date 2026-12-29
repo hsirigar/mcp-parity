@@ -46,6 +46,8 @@ def _add_case(suite: ET.Element, result: CheckResult) -> None:
         hints = dict.fromkeys(finding.hint for finding in result.findings if finding.hint)
         lines = [finding.message for finding in result.findings]
         detail.text = _clean("\n".join([*lines, *(f"hint: {hint}" for hint in hints)]))
+    if result.notes:
+        ET.SubElement(case, "system-out").text = _clean("\n".join(result.notes))
 
 
 def _seconds(milliseconds: float) -> str:

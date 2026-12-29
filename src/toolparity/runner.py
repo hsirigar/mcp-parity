@@ -306,6 +306,7 @@ async def check_schemas(session: Session) -> list[CheckResult]:
 
     results = []
     for mapping in mappings:
+        notes: list[str] = []
         operation = find_operation(openapi, mapping.rest)
         tool = tools.get(mapping.mcp.tool)
         if operation is None:
@@ -317,9 +318,13 @@ async def check_schemas(session: Session) -> list[CheckResult]:
             findings = [Finding(code="unknown_tool", message=message, actual=available)]
         else:
             options = session.config.normalize_for(mapping)
-            findings = compare_with_operation(openapi, operation, tool, mapping, options)
+            findings = compare_with_operation(
+                openapi, operation, tool, mapping, options, notes=notes
+            )
         status = Status.FAILED if findings else Status.PASSED
-        results.append(_schema_result(mapping, status, findings))
+        result = _schema_result(mapping, status, findings)
+        result.notes = notes
+        results.append(result)
     return results
 
 

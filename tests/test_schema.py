@@ -701,3 +701,24 @@ def test_a_union_that_contains_itself_has_an_end():
     text, number = subject({**STRING, "pattern": "b"}), subject(INTEGER)
     assert changes(text, text) == ([], 0)
     assert changes(number, text) == changes(text, number) == (["arguments.x"], 0)
+
+
+def test_renamed_result_path_and_missing_output_schema():
+    options = {"normalize": {"rename_mcp_fields": {"item": "data"}}}
+    options["mcp"] = {"tool": "t", "result_path": "data"}
+    rest = rest_with(output=STRING)
+    subject = tool({}, output={"type": "object", "properties": {"item": INTEGER}})
+    assert codes(rest, subject, **options) == [("output_schema", "output")]
+    envelope = tool({}, output={"type": "object", "properties": {"result": INTEGER}})
+    assert codes(rest, envelope, mcp={"tool": "t", "result_path": "result"}) == [
+        ("output_schema", "output")
+    ]
+    assert codes(rest, tool({})) == []
+    assert codes(rest, tool({}), require_output_schema=True) == [
+        ("missing_output_schema", "output")
+    ]
+    # An earlier successful response may have no content.
+    responses = rest["paths"]["/a/{id}"]["get"]["responses"]
+    responses["201"] = responses.pop("200")
+    responses["200"] = {}
+    assert codes(rest, subject, **options) == [("output_schema", "output")]

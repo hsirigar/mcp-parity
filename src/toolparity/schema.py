@@ -89,7 +89,13 @@ def find_operation(openapi: Schema, endpoint: RestEndpoint) -> Schema | None:
 
 
 def compare_with_operation(
-    openapi: Schema, operation: Schema, tool: Tool, mapping: Mapping, options: Normalize
+    openapi: Schema,
+    operation: Schema,
+    tool: Tool,
+    mapping: Mapping,
+    options: Normalize,
+    *,
+    notes: list[str] | None = None,
 ) -> list[Finding]:
     findings = _compare_inputs(
         _without_implied_fields(_rest_parameters(openapi, operation, mapping.rest)),
@@ -97,14 +103,28 @@ def compare_with_operation(
         mapping,
     )
     rest_output = _rest_output(openapi, operation, mapping.rest.result_path)
-    mcp_output = _tool_output(tool, mapping.mcp.result_path)
-    if rest_output.content and mcp_output.content:
-        # The official Python SDK wraps lists and scalars without marking the schema.
-        wrapped = _fields(mcp_output)
-        if set(wrapped) == {"result"} and "result" not in _fields(rest_output):
-            mcp_output = wrapped["result"]
-        renamed = _rename(mcp_output, options.rename_mcp_fields)
-        findings += _compare_outputs(rest_output, renamed, options)
+    mcp_output = _tool_output(tool)
+    # The official Python SDK wraps lists and scalars without marking the schema.
+    wrapped = _fields(mcp_output)
+    if (
+        not mapping.mcp.result_path
+        and set(wrapped) == {"result"}
+        and "result" not in _fields(rest_output)
+    ):
+        mcp_output = wrapped["result"]
+    # Match the order used for live data: unwrap, rename, then select the result.
+    mcp_output = _descend(_rename(mcp_output, options.rename_mcp_fields), mapping.mcp.result_path)
+    missing = [
+        name for name, schema in (("REST", rest_output), ("MCP", mcp_output)) if not schema.content
+    ]
+    if missing:
+        message = f"Output comparison skipped. No usable output schema for {' and '.join(missing)}."
+        if mapping.require_output_schema:
+            findings.append(Finding(code="missing_output_schema", message=message, path="output"))
+        elif notes is not None:
+            notes.append(message)
+    else:
+        findings += _compare_outputs(rest_output, mcp_output, options)
     return findings
 
 
@@ -176,17 +196,18 @@ def _rest_output(openapi: Schema, operation: Schema, result_path: str | None) ->
     for status, response in sorted(operation.get("responses", {}).items()):
         if status.startswith("2"):
             schema = _json_content(_component(response, openapi))
-            return _descend(Document(openapi).node(schema), result_path)
+            if schema is not None:
+                return _descend(Document(openapi).node(schema), result_path)
     return ANYTHING
 
 
-def _tool_output(tool: Tool, result_path: str | None) -> Node:
+def _tool_output(tool: Tool) -> Node:
     if not tool.output_schema:
         return ANYTHING
     schema = Document(tool.output_schema).node(tool.output_schema)
     if tool.output_schema.get("x-fastmcp-wrap-result"):
         schema = _fields(schema).get("result", ANYTHING)
-    return _descend(schema, result_path)
+    return schema
 
 
 def _fields(schema: Node) -> dict[str, Node]:
@@ -254,7 +275,9 @@ def _compare_inputs(
     }
     groups = Groups(*(item.schema for item in [*rest.values(), *mcp.values()]))
 
-    def add(code: str, name: str, message: str, left: Any, right: Any, hint: str | None = None):  # type: ignore[no-untyped-def]
+    def add(
+        code: str, name: str, message: str, left: Any, right: Any, hint: str | None = None
+    ) -> None:
         findings.append(
             Finding(
                 code=code,
@@ -498,7 +521,7 @@ def _unless_null(schema: Node) -> Node | None:
 def compare_tool_versions(old: Tool, new: Tool) -> SchemaChanges:
     changes = SchemaChanges()
     _input_changes(_tool_parameters(old), _tool_parameters(new), changes)
-    before, after = (_output_shape(_tool_output(tool, None)) for tool in (old, new))
+    before, after = (_output_shape(_tool_output(tool)) for tool in (old, new))
     for item in _output_differences(before, after, []):
         name, path = item.path.rpartition(".")[2], f"output{item.path.removeprefix('$')}"
         if item.kind == "added":
