@@ -164,6 +164,12 @@ class ErrorPattern(StrictModel):
     pattern: Regex
     outcome: Outcome
 
+    @model_validator(mode="after")
+    def _check(self) -> Self:
+        if self.outcome in (Outcome.SUCCESS, Outcome.TRANSPORT_ERROR):
+            raise ValueError("an MCP error pattern must map to an error returned by the tool")
+        return self
+
 
 class Normalize(StrictModel):
     """How responses are made comparable. Mapping settings extend the global ones."""

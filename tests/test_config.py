@@ -71,6 +71,7 @@ def test_security_cases_must_state_the_correct_decision(tmp_path, dimension):
         ({"case": {"dimension": "schema"}}, "generated, not written"),
         ({"target": {"base_url": "localhost"}}, "absolute http"),
         ({"error_patterns": [{"pattern": "(", "outcome": "forbidden"}]}, "invalid regular"),
+        ({"error_patterns": [{"pattern": ".*", "outcome": "success"}]}, "MCP error pattern"),
         ({"mappings": []}, "at least 1 item"),
         ({"case": {"args": {"id": 1, "x": float("nan")}}}, "must be JSON values"),
     ],
