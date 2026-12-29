@@ -83,6 +83,14 @@ def test_unknown_credentials_are_recognised_by_field_name_or_format():
     assert "eyJ" not in clean["text"]
 
 
+def test_a_list_in_a_credential_field_is_hidden_like_a_single_value():
+    value = {"api_key": ["one", 2, None], "password": [["one"], {"name": "x", "token": "one"}]}
+    clean = redactor().scrub(value)
+    assert clean["api_key"] == [REDACTED, REDACTED, None]
+    # An object has names of its own, which say what is a credential.
+    assert clean["password"] == [[REDACTED], {"name": "x", "token": REDACTED}]
+
+
 @pytest.mark.parametrize(
     ("path", "hidden"),
     [
@@ -98,10 +106,12 @@ def test_unknown_credentials_are_recognised_by_field_name_or_format():
     ],
 )
 def test_the_values_of_a_finding_are_recognised_by_its_path(path, hidden):
-    for expected, actual in (("one", "two"), (1, 2), (True, False)):
+    for expected, actual in (("one", "two"), (1, 2), (True, False), (["one"], ["two"])):
         finding = Finding(code="x", message="m", path=path, expected=expected, actual=actual)
         clean = redactor().scrub(finding)
-        kept = (REDACTED, REDACTED) if hidden else (expected, actual)
+        kept = (expected, actual)
+        if hidden:
+            kept = ([REDACTED],) * 2 if isinstance(expected, list) else (REDACTED,) * 2
         assert (clean.expected, clean.actual, clean.path) == (*kept, path)
     # Whether there was a value is not a secret.
     assert redactor().scrub(Finding(code="x", message="m", path=path)).expected is None

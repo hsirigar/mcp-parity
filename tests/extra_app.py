@@ -84,23 +84,26 @@ def slow_tool() -> int:
 
 
 @app.get("/echo")
-def echo(authorization: Annotated[str, Header()]) -> dict[str, str]:
-    return {"seen": authorization, "api_key": "abc"}
+def echo(authorization: Annotated[str, Header()]) -> dict[str, Any]:
+    return {"seen": authorization, "api_key": "abc", "old_secret": ["abc"]}
 
 
 @mcp.tool(name="echo")
-def echo_tool() -> dict[str, str]:
-    return {"seen": get_http_headers(include={"authorization"})["authorization"], "api_key": "abc"}
+def echo_tool() -> dict[str, Any]:
+    seen = get_http_headers(include={"authorization"})["authorization"]
+    return {"seen": seen, "api_key": "abc", "old_secret": ["abc"]}
 
 
 @app.get("/keys")
 def keys() -> dict[str, Any]:
-    return {"api_key": "key-of-rest", "rows": [{"password": "word-of-rest"}]}
+    rows = [{"password": "word-of-rest"}]
+    return {"api_key": "key-of-rest", "old_secret": ["key-of-rest", "key-of-both"], "rows": rows}
 
 
 @mcp.tool(name="keys")
 def keys_tool() -> dict[str, Any]:
-    return {"api_key": "key-of-mcp", "rows": [{"password": "word-of-mcp"}]}
+    rows = [{"password": "word-of-mcp"}]
+    return {"api_key": "key-of-mcp", "old_secret": ["key-of-mcp", "key-of-both"], "rows": rows}
 
 
 @app.get("/crash")

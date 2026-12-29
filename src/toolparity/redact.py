@@ -94,10 +94,12 @@ class Redactor:
         return clean
 
     def _field(self, name: Any, value: Any) -> Any:
-        """The value of a field, which is hidden completely if the name is that of a credential."""
-        sensitive = isinstance(name, str) and _SENSITIVE_KEY.search(name)
-        if sensitive and isinstance(value, str | int | float):
-            return REDACTED
+        """The value of a field. If the name is that of a credential, so is each value in a list."""
+        if isinstance(name, str) and _SENSITIVE_KEY.search(name):
+            if isinstance(value, str | int | float):
+                return REDACTED
+            if isinstance(value, list):
+                return [self._field(name, item) for item in value]
         return self.scrub(value)
 
     def scrub(self, value: Any) -> Any:

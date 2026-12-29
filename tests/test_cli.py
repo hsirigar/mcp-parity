@@ -103,6 +103,7 @@ def test_a_credential_that_differs_is_in_no_report(extra_url, tmp_path):
     for text in (result.stdout, *(report.read_text(encoding="utf-8") for report in reports)):
         assert "$.api_key" in text
         assert "$.rows[0].password" in text
+        assert "$.old_secret[0]" in text
         assert not re.search("(key|word)-of-", text)
 
 
