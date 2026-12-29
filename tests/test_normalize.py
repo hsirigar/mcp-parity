@@ -1,5 +1,8 @@
+import asyncio
 import json
+import threading
 from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote
 
 import httpx2
@@ -11,7 +14,7 @@ from toolparity.config import ErrorPattern, McpTool, Normalize, RestEndpoint
 from toolparity.mcp_client import McpReply
 from toolparity.models import Outcome
 from toolparity.normalize import canonical_value, observe_mcp, observe_rest
-from toolparity.rest_client import RestReply, build_request
+from toolparity.rest_client import RestClient, RestReply, build_request
 
 ENDPOINT = RestEndpoint(path="/x")
 TOOL = McpTool(tool="x")
@@ -288,3 +291,38 @@ def test_values_in_the_address_are_written_as_json():
     sent = str(httpx2.QueryParams(query))
     assert sent == "text=a+b&number=1.5&yes=true&list=a&list=1&list=false"
     assert build_request(endpoint, {"key": True})[0] == "/x/true"
+
+
+def test_body_arg_sends_explicit_json_null():
+    received = []
+
+    class Capture(BaseHTTPRequestHandler):
+        def do_POST(self):
+            data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            received.append((data, self.headers.get("Content-Type")))
+            self.send_response(204)
+            self.end_headers()
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Capture) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            rest = RestClient(f"http://127.0.0.1:{server.server_port}", 3)
+            endpoint = RestEndpoint(method="POST", path="/example", body_arg="payload")
+            for args, headers in (
+                ({}, {}),
+                ({"payload": None}, {}),
+                ({"payload": None}, {"content-type": "application/merge-patch+json"}),
+                ({"payload": False}, {}),
+            ):
+                reply = asyncio.run(rest.call(endpoint, args, headers))
+                assert reply.status == 204
+        finally:
+            server.shutdown()
+            thread.join()
+    assert received == [
+        (b"", None),
+        (b"null", "application/json"),
+        (b"null", "application/merge-patch+json"),
+        (b"false", "application/json"),
+    ]

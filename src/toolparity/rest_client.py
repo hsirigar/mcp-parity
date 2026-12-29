@@ -9,6 +9,9 @@ from toolparity.config import RestEndpoint, as_text, parse_yaml
 from toolparity.errors import TargetError
 from toolparity.redact import safe_url, same_origin
 
+# httpx2 uses json=None to mean no body. An explicit JSON null needs its own encoding.
+_JSON_NULL = object()
+
 
 @dataclass(frozen=True)
 class RestReply:
@@ -30,12 +33,18 @@ class RestClient:
         body_required: bool = False,
     ) -> RestReply:
         path, query, body = build_request(endpoint, args, body_required)
+        content = None
+        if body is _JSON_NULL:
+            content, body = b"null", None
+            if not any(name.lower() == "content-type" for name in headers):
+                headers = {**headers, "Content-Type": "application/json"}
         try:
             async with httpx2.AsyncClient(timeout=self._timeout) as client:
                 response = await client.request(
                     endpoint.method,
                     self._base_url + path,
                     params=query or None,
+                    content=content,
                     json=body,
                     headers=headers,
                 )
@@ -99,7 +108,7 @@ def build_request(
     body: Any = None
     for _, part, name, value in endpoint.place(args):
         if part == "body":
-            body = value
+            body = _JSON_NULL if value is None else value
         elif part == "field":
             fields[name] = value
         elif part == "query":

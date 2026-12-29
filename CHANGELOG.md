@@ -44,6 +44,8 @@ so when it does.
 
 **Fixed**
 
+- For a whole body supplied with `body_arg`, explicit `null` now sends JSON null. Omit the argument
+  to leave the body out.
 - An identity with a `bearer_token` and a header called `authorization` in lower case sent both, so a server
   could use the wrong one and a case could run as another user. Header names are now the same in upper and lower
   case. A header in `rest_headers` or `mcp_headers` replaces one in `headers`, and that replaces the token.
