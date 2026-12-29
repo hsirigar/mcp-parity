@@ -286,6 +286,31 @@ def test_a_missing_tool_is_reported(extra):
     assert extra["typo::typo"].status is Status.FAILED
 
 
+def test_a_fitting_address_of_the_openapi_document_is_suggested(extra_url, tmp_path):
+    path = tmp_path / "parity.yaml"
+    contract = """
+version: 1
+name: Fixed parts
+target: {base_url: "http://placeholder", mcp_url: /assistant}
+mappings:
+  - name: any_page
+    rest: {path: "/{page}"}
+    mcp: {tool: profile}
+    schema_ignore: [page]
+"""
+    path.write_text(contract)
+    [finding] = check(path, extra_url)["any_page::tool schema matches OpenAPI"].findings
+    assert finding.code == "unknown_operation"
+    assert "GET /healthz" in finding.hint and "openapi_path" in finding.hint
+
+    path.write_text(contract.replace('"/{page}"', '"/{page}", openapi_path: /profile'))
+    assert check(path, extra_url)["any_page::tool schema matches OpenAPI"].findings == []
+
+    path.write_text(contract.replace('"/{page}"', '"/{page}", openapi_path: /typo'))
+    [finding] = check(path, extra_url)["any_page::tool schema matches OpenAPI"].findings
+    assert "does not describe GET /typo" in finding.message
+
+
 STALE = """
 version: 1
 name: Stale token

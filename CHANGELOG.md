@@ -11,6 +11,9 @@ so when it does.
   for example because they are newer. They were not mentioned at all. With `--require-recorded` they fail,
   except for those that can never be recorded, because their arguments contain credentials or the server says
   that the tool is not read-only.
+- `rest.openapi_path` compares a tool with an operation whose address has fixed parts, such as `/tables/orders`
+  for `/tables/{table}`. Such mappings needed `check_schema: false`. If an address fits, the failed schema
+  check suggests it.
 
 **Security**
 

@@ -198,6 +198,9 @@ def as_text(value: Any) -> str:
 class RestEndpoint(StrictModel):
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
     path: Annotated[str, Field(pattern=r"^/")]
+    # The path to look up in the OpenAPI document, if that has fixed parts where `path` has
+    # parameters. Some APIs describe `/tables/orders` and `/tables/items`, not `/tables/{table}`.
+    openapi_path: Annotated[str, Field(pattern=r"^/")] | None = None
     # MCP argument name -> REST parameter name, where they differ.
     arg_names: dict[str, str] = Field(default_factory=dict)
     # Arguments sent in the query string of a POST, PUT, or PATCH instead of the JSON body.

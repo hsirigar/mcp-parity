@@ -8,7 +8,13 @@ from jsonschema import Draft202012Validator
 from mcp_types import Tool
 
 from toolparity.config import Mapping, Normalize
-from toolparity.schema import compare_tool_versions, compare_with_operation, find_operation
+from toolparity.schema import (
+    compare_tool_versions,
+    compare_with_operation,
+    find_operation,
+    fitting_path,
+    requires_body,
+)
 from toolparity.schema_graph import Document, Groups
 
 
@@ -79,6 +85,59 @@ def test_every_kind_of_input_difference_is_reported():
 def test_intentional_differences_can_be_ignored():
     subject = tool({"id": ID, "trace": {"type": "string"}}, ["id"])
     assert codes(OPENAPI, subject, schema_ignore=["trace", "size"]) == []
+
+
+TEXT = {"type": "string"}
+# An API that describes every table separately and has one tool for all of them.
+PER_TABLE = {
+    "paths": {
+        "/api/shop/tables": {"get": {"responses": {}}},
+        "/api/shop/tables/orders": {
+            "get": {
+                "parameters": [{"in": "query", "name": "limit", "schema": {"type": "integer"}}],
+                "responses": {},
+            },
+            "post": {"requestBody": {"required": True, "content": {}}, "responses": {}},
+        },
+    }
+}
+ANY_TABLE = "/api/{service}/tables/{table}"
+ONE_TABLE = {"path": ANY_TABLE, "openapi_path": "/api/shop/tables/orders"}
+TABLE_ARGS = {"service": TEXT, "table": TEXT, "limit": {"type": "integer"}}
+
+
+def test_one_tool_can_be_compared_with_an_address_that_has_fixed_parts():
+    def compared(properties, required=("service", "table"), **rest):
+        return codes(PER_TABLE, tool(properties, required), rest=ONE_TABLE | rest)
+
+    assert compared(TABLE_ARGS) == []
+    # OpenAPI says nothing about these two, but every address contains them.
+    assert compared(TABLE_ARGS, ["service"]) == [("required", "arguments.table")]
+    without = {name: schema for name, schema in TABLE_ARGS.items() if name != "table"}
+    assert compared(without, ["service"]) == [("missing_argument", "arguments.table")]
+    # Everything else is compared as usual, and arg_names applies.
+    assert compared(TABLE_ARGS | {"limit": TEXT}) == [("argument_schema", "arguments.limit")]
+    renamed = {"db": TEXT, "table": TEXT, "limit": {"type": "integer"}}
+    assert compared(renamed, ["db", "table"], arg_names={"db": "service"}) == []
+
+
+def test_arguments_that_openapi_does_not_describe_are_mentioned():
+    entry = Mapping.model_validate({"name": "m", "rest": ONE_TABLE, "mcp": {"tool": "t"}})
+    operation = find_operation(PER_TABLE, entry.rest)
+    subject, notes = tool(TABLE_ARGS, ["service", "table"]), []
+    compare_with_operation(PER_TABLE, operation, subject, entry, entry.normalize, notes=notes)
+    assert "'service', 'table'" in notes[0]
+
+
+def test_an_address_with_fixed_parts_is_used_only_if_the_contract_names_it():
+    general = Mapping.model_validate(
+        {"name": "m", "rest": {"path": ANY_TABLE, "method": "POST"}, "mcp": {"tool": "t"}}
+    ).rest
+    assert find_operation(PER_TABLE, general) is None
+    assert not requires_body(PER_TABLE, general)
+    assert fitting_path(PER_TABLE, general) == "/api/shop/tables/orders"
+    assert fitting_path(PER_TABLE, general.model_copy(update={"method": "DELETE"})) is None
+    assert requires_body(PER_TABLE, general.model_copy(update=ONE_TABLE))
 
 
 def changes(old: Tool, new: Tool):

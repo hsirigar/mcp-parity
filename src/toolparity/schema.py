@@ -82,11 +82,22 @@ def find_operation(openapi: Schema, endpoint: RestEndpoint) -> Schema | None:
     def shape(path: str) -> str:
         return re.sub(r"\{[^{}]+\}", "{}", path)
 
+    wanted = shape(endpoint.openapi_path or endpoint.path)
     for path, item in openapi["paths"].items():
-        if shape(path) == shape(endpoint.path) and endpoint.method.lower() in item:
+        if shape(path) == wanted and endpoint.method.lower() in item:
             operation: Schema = item[endpoint.method.lower()]
             shared = item.get("parameters", [])
             return {**operation, "parameters": [*shared, *operation.get("parameters", [])]}
+    return None
+
+
+def fitting_path(openapi: Schema, endpoint: RestEndpoint) -> str | None:
+    """A path that has fixed parts where the endpoint has parameters, to suggest it."""
+    fixed_parts = re.split(r"\{[^{}]+\}", endpoint.path)
+    pattern = "[^/]+".join(re.escape(part) for part in fixed_parts)
+    for path, item in openapi["paths"].items():
+        if re.fullmatch(pattern, path) and endpoint.method.lower() in item:
+            return str(path)
     return None
 
 
@@ -99,10 +110,19 @@ def compare_with_operation(
     *,
     notes: list[str] | None = None,
 ) -> list[Finding]:
+    rest_input = _rest_parameters(openapi, operation, mapping.rest)
+    mcp_input = _tool_parameters(_tool_input(tool))
+    if undescribed := _undescribed(mapping.rest, rest_input):
+        # Every address contains these, so they are required. Their type is unknown.
+        rest_input |= {
+            name: Parameter(mcp_input[name].schema if name in mcp_input else ANYTHING, True)
+            for name in undescribed
+        }
+        if notes is not None:
+            names = ", ".join(f"'{name}'" for name in undescribed)
+            notes.append(f"The type of {names} was not compared. OpenAPI does not describe it.")
     findings = _compare_inputs(
-        _without_implied_fields(_rest_parameters(openapi, operation, mapping.rest)),
-        _without_implied_fields(_tool_parameters(_tool_input(tool))),
-        mapping,
+        _without_implied_fields(rest_input), _without_implied_fields(mcp_input), mapping
     )
     rest_output = _rest_output(openapi, operation, mapping.rest.result_path)
     mcp_output = _tool_output(tool)
@@ -161,6 +181,15 @@ def _rest_parameters(
                 in_optional_body=needed and optional and not _allows_null(schema),
             )
     return parameters
+
+
+def _undescribed(endpoint: RestEndpoint, described: dict[str, Parameter]) -> list[str]:
+    """Path arguments, by MCP name, that are a fixed part of the path in the OpenAPI document."""
+    if not endpoint.openapi_path:
+        return []
+    mcp_names = {rest: mcp for mcp, rest in endpoint.arg_names.items()}
+    names = [mcp_names.get(name, name) for name in endpoint.path_params]
+    return [name for name in names if name not in described]
 
 
 def requires_body(openapi: Schema, endpoint: RestEndpoint) -> bool:

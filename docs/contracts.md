@@ -83,6 +83,17 @@ intentionally different arguments. For a whole-body argument, the comparison inc
 schema as a single argument. When flattening fields into separate arguments, use explicit
 validation cases for constraints spanning multiple fields.
 
+Some APIs describe an address for every table or type, such as `/tables/orders`, while one tool
+serves all of them. Name one of these addresses to compare the tool with it:
+
+```yaml
+rest: {path: "/tables/{table}", openapi_path: /tables/orders}
+mcp: {tool: query_table}
+```
+
+Requests still use `path`. Arguments that are a fixed part of `openapi_path`, here `table`, must
+exist and be required in the tool. Their type is not compared, because OpenAPI does not describe it.
+
 The first successful response with a JSON schema in status-code order supplies the REST output.
 The output comparison covers field names, types, required fields, formats, enumerations and
 nested containers. It ignores output defaults and numeric bounds. Missing output schemas and

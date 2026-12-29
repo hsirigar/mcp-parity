@@ -43,6 +43,7 @@ mappings: # required
       path: /items/{item_id}
       arg_names: { id: item_id } # MCP argument: REST parameter
       result_path: data # where the result is inside an envelope
+      # openapi_path: /items/1 # if OpenAPI has only addresses with fixed parts, one to compare with
     mcp: { tool: get_item }
     read_only: true # allows recording and replay
     check_schema: true # compare the declared interfaces

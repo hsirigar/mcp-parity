@@ -12,7 +12,14 @@ from mcp_types import Tool
 
 from toolparity import __version__
 from toolparity.compare import MISSING, compare
-from toolparity.config import Case, Expectation, Mapping, Normalize, ParityConfig
+from toolparity.config import (
+    Case,
+    Expectation,
+    Mapping,
+    Normalize,
+    ParityConfig,
+    RestEndpoint,
+)
 from toolparity.errors import ConfigError, TargetError
 from toolparity.mcp_client import McpClient, unsafe_reason
 from toolparity.models import (
@@ -28,7 +35,12 @@ from toolparity.models import (
 from toolparity.normalize import canonical_value, observe_mcp, observe_rest
 from toolparity.redact import Redactor, safe_url
 from toolparity.rest_client import RestClient, build_request
-from toolparity.schema import compare_with_operation, find_operation, requires_body
+from toolparity.schema import (
+    compare_with_operation,
+    find_operation,
+    fitting_path,
+    requires_body,
+)
 
 _MASKED = (
     "MCP servers hide the details of unexpected exceptions. With FastMCP that is every exception "
@@ -367,8 +379,7 @@ async def check_schemas(session: Session) -> list[CheckResult]:
         operation = find_operation(openapi, mapping.rest)
         tool = tools.get(mapping.mcp.tool)
         if operation is None:
-            message = f"The OpenAPI document does not describe {mapping.rest}."
-            findings = [Finding(code="unknown_operation", message=message)]
+            findings = [_unknown_operation(openapi, mapping.rest)]
         elif tool is None:
             message = f"The MCP server has no tool named '{mapping.mcp.tool}'."
             available = sorted(tools)
@@ -383,6 +394,19 @@ async def check_schemas(session: Session) -> list[CheckResult]:
         result.notes = notes
         results.append(result)
     return results
+
+
+def _unknown_operation(openapi: dict[str, Any], endpoint: RestEndpoint) -> Finding:
+    method, wanted = endpoint.method, endpoint.openapi_path or endpoint.path
+    fitting = fitting_path(openapi, endpoint)
+    return Finding(
+        code="unknown_operation",
+        message=f"The OpenAPI document does not describe {method} {wanted}.",
+        hint=f"It describes {method} {fitting}, for example. To compare the tool with one such "
+        "address, set 'rest.openapi_path' to it."
+        if fitting
+        else None,
+    )
 
 
 def _schema_result(mapping: Mapping, status: Status, findings: list[Finding]) -> CheckResult:
