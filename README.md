@@ -232,10 +232,16 @@ toolparity replay --config parity.yaml [--recording recording.json]
 | `--only TEXT`, `-k TEXT` | Run only checks whose id contains the text, such as `get_order::unknown order` |
 | `--json`, `--html`, `--junit` | Write the report to a file. All formats show the same results |
 | `--verbose`, `-v` | List every check, not just failures |
+| `--concurrency N` | Run up to N independent read-only cases at once during `check` or `replay`. Defaults to 1 |
 
 `validate --replay` additionally checks the local recording against the contract. Tool availability
 and current server annotations are checked at replay time. `record` accepts the target options
 and `--output`.
+
+For independent reads, try `toolparity check --concurrency 4`. A check can overlap with another
+only for a GET marked `read_only: true` whose tool is discoverable and whose server annotations
+allow it. All earlier reads finish before a write starts. Later cases wait for the write to finish.
+Reports keep contract order, and each call has its own client session.
 
 | Exit code | Meaning |
 | --- | --- |

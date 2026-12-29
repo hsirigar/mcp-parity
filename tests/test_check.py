@@ -5,10 +5,84 @@ import asyncio
 import pytest
 
 from tests.conftest import CONTRACT
-from toolparity.config import Case, Expectation, Normalize, load_config
+from toolparity.config import Case, Expectation, Normalize, ParityConfig, load_config
 from toolparity.models import Observation, Outcome, Status
 from toolparity.reporting.html import render
-from toolparity.runner import Session, judge, run_checks
+from toolparity.runner import Session, judge, run_checks, run_ordered
+
+
+def test_worker_count_is_bounded_and_results_stay_in_order():
+    async def exercise():
+        active = peak = 0
+        first_finished = asyncio.Event()
+
+        async def read(index):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            if index == 0:
+                await first_finished.wait()
+            else:
+                first_finished.set()
+            await asyncio.sleep(0)
+            active -= 1
+            return index
+
+        cases = list(range(1000))
+        assert await asyncio.wait_for(run_ordered(cases, read, 4), timeout=5) == cases
+        assert peak == 4 and active == 0
+
+    asyncio.run(exercise())
+
+
+def test_concurrent_reads_wait_for_sequential_cases(extra_url):
+    events = []
+
+    class TracedSession(Session):
+        async def observe_rest(self, mapping, case):
+            events.append(("start", mapping.name))
+            return await super().observe_rest(mapping, case)
+
+        async def observe_mcp(self, mapping, identity, args):
+            seen = await super().observe_mcp(mapping, identity, args)
+            events.append(("end", mapping.name))
+            return seen
+
+    def entry(name, method, read_only):
+        get = method == "GET"
+        return {
+            "name": name,
+            "rest": {"method": method, "path": "/profile" if get else "/search"},
+            "mcp": {"tool": "profile" if get else "search"},
+            "read_only": read_only,
+            "check_schema": False,
+            "cases": [{"name": "first"}, {"name": "second"}],
+        }
+
+    config = ParityConfig.model_validate(
+        {
+            "version": 1,
+            "name": "Ordering",
+            "target": {"base_url": extra_url, "mcp_url": "/assistant"},
+            "mappings": [
+                entry("before", "GET", True),
+                entry("post", "POST", True),
+                entry("unmarked", "GET", False),
+                entry("after", "GET", True),
+            ],
+        }
+    )
+    results = asyncio.run(run_checks(TracedSession(config, concurrency=4)))
+    assert len(results) == 8 and all(r.status == Status.PASSED for r in results)
+    assert events == [
+        *[("start", "before")] * 2,
+        *[("end", "before")] * 2,
+        *[("start", "post"), ("end", "post")] * 2,
+        *[("start", "unmarked"), ("end", "unmarked")] * 2,
+        *[("start", "after")] * 2,
+        *[("end", "after")] * 2,
+    ]
+
 
 # Every defect in demo/broken.py and the checks that must reveal it, and nothing else.
 BROKEN = {

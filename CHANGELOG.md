@@ -8,6 +8,7 @@ so when it does.
 **Added**
 
 - `toolparity validate` checks a contract offline. Add `--replay` to check the recording too.
+- `check` and `replay` accept `--concurrency N` for independent read-only cases. The default is 1.
 - Reports explain when the output schema comparison was skipped. Set `require_output_schema: true`
   on a mapping to treat this as a failure.
 

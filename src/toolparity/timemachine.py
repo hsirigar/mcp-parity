@@ -14,6 +14,7 @@ from toolparity import __version__
 from toolparity.compare import MISSING, compare
 from toolparity.config import Mapping, ParityConfig
 from toolparity.errors import ConfigError, TargetError
+from toolparity.mcp_client import unsafe_reason
 from toolparity.models import (
     CheckResult,
     Dimension,
@@ -23,7 +24,7 @@ from toolparity.models import (
     Outcome,
     Status,
 )
-from toolparity.runner import Session, elapsed_ms
+from toolparity.runner import Session, elapsed_ms, run_ordered
 from toolparity.schema import compare_tool_versions
 
 _URL = re.compile(r"https?://\S+")
@@ -61,7 +62,7 @@ async def record(session: Session) -> tuple[Recording, list[str]]:
     """Call every read-only case and return a sanitized recording plus what was skipped."""
     skipped: list[str] = []
     calls: list[RecordedCall] = []
-    tools = await session.list_tools()
+    tools = await session.list_tools(refresh=True)
     recorded_tools: dict[str, dict[str, Any]] = {}
 
     for mapping in session.config.mappings:
@@ -71,7 +72,7 @@ async def record(session: Session) -> tuple[Recording, list[str]]:
             continue
         if tool is None:
             raise TargetError(f"the MCP server has no tool named '{mapping.mcp.tool}'")
-        if reason := _declared_unsafe(tool):
+        if reason := unsafe_reason(tool):
             skipped.append(f"{mapping.name}: {reason}")
             continue
         recorded_tools[tool.name] = _redacted(session, tool)
@@ -132,14 +133,6 @@ def _redacted(session: Session, tool: Tool) -> dict[str, Any]:
     return {"name": tool.name, **session.redactor.scrub(dump)}
 
 
-def _declared_unsafe(tool: Tool) -> str | None:
-    """The server's own annotations can veto a tool, but never make one eligible."""
-    hints = tool.annotations
-    if hints and (hints.read_only_hint is False or hints.destructive_hint):
-        return "the server declares this tool is not read-only"
-    return None
-
-
 def save_recording(recording: Recording, path: Path) -> None:
     text = json.dumps(recording.model_dump(mode="json"), indent=2, ensure_ascii=False)
     try:
@@ -189,7 +182,7 @@ async def replay(session: Session, recording: Recording) -> list[CheckResult]:
     """Repeat recorded calls and report changes in schemas, outcomes, and results."""
     validate_recording(session.config, recording)
     mappings = {mapping.name: mapping for mapping in session.config.mappings}
-    tools = await session.list_tools()
+    tools = await session.list_tools(refresh=True)
     results: list[CheckResult] = []
     blocked: dict[str, Finding] = {}
     for mapping in mappings.values():
@@ -201,7 +194,7 @@ async def replay(session: Session, recording: Recording) -> list[CheckResult]:
             blocked[name] = Finding(
                 code="tool_removed", message=f"Cannot replay '{name}' because it no longer exists."
             )
-        elif reason := _declared_unsafe(new):
+        elif reason := unsafe_reason(new):
             blocked[name] = Finding(
                 code="tool_unsafe", message=f"Cannot replay '{name}': {reason}."
             )
@@ -223,7 +216,7 @@ async def replay(session: Session, recording: Recording) -> list[CheckResult]:
     selected = [
         call for call in recording.calls if session.wants(f"replay::{call.mapping}::{call.name}")
     ]
-    results += [await execute(call) for call in selected]
+    results.extend(await run_ordered(selected, execute, session.concurrency))
     return results
 
 

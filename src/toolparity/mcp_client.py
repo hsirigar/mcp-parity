@@ -17,6 +17,14 @@ from toolparity.errors import TargetError
 T = TypeVar("T")
 
 
+def unsafe_reason(tool: Tool) -> str | None:
+    """Server annotations can veto a read-only designation, never grant one."""
+    hints = tool.annotations
+    if hints and (hints.read_only_hint is False or hints.destructive_hint):
+        return "the server declares this tool is not read-only"
+    return None
+
+
 @dataclass(frozen=True)
 class McpReply:
     """A tool result, or the reason there is none."""

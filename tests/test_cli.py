@@ -60,6 +60,23 @@ def test_validate_is_offline_and_checks_recording_compatibility(tmp_path):
     assert runner.invoke(main, ["validate", "-c", str(path)]).exit_code == 0
 
 
+def test_concurrent_check_and_replay_preserve_order_and_identities(fixed_url, tmp_path):
+    args = ["check", "-c", str(CONTRACT), "--base-url", fixed_url, "--replay"]
+    runner = CliRunner()
+    assert runner.invoke(main, [*args, "--concurrency", "0"]).exit_code == 2
+    reports = []
+    for limit in (1, 4):
+        path = tmp_path / f"{limit}.json"
+        result = runner.invoke(main, [*args, "--concurrency", str(limit), "--json", str(path)])
+        assert result.exit_code == 0, result.output
+        items = json.loads(path.read_text())["results"]
+        assert len(items) == 68
+        for item in items:
+            item.pop("duration_ms")
+        reports.append(items)
+    assert reports[0] == reports[1]
+
+
 def test_failing_contract_exits_with_1_and_all_reports_agree(broken_url, tmp_path):
     json_path, html_path = tmp_path / "out/report.json", tmp_path / "out/report.html"
     result = run(

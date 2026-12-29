@@ -49,6 +49,13 @@ def _target_options(command: Callable[..., Any]) -> Callable[..., Any]:
 def _report_options(command: Callable[..., Any]) -> Callable[..., Any]:
     for option in (
         click.option("--verbose", "-v", is_flag=True, help="List every check, not just failures."),
+        click.option(
+            "--concurrency",
+            type=click.IntRange(min=1),
+            default=1,
+            show_default=True,
+            help="Maximum concurrent independent read-only cases. Writes stay sequential.",
+        ),
         click.option("--junit", "junit_path", type=_FILE, help="Write a JUnit XML report."),
         click.option("--html", "html_path", type=_FILE, help="Write a standalone HTML report."),
         click.option("--json", "json_path", type=_FILE, help="Write a JSON report."),
@@ -124,12 +131,13 @@ def check(
     html_path: Path | None,
     junit_path: Path | None,
     only: tuple[str, ...],
+    concurrency: int,
     verbose: bool,
     with_replay: bool,
 ) -> None:
     """Run the contract against both interfaces."""
     config = load_config(config_path, base_url=base_url, mcp_url=mcp_url)
-    session = Session(config, only)
+    session = Session(config, only, concurrency=concurrency)
     recording = load_recording(session.config.recording) if with_replay else None
     if recording:
         validate_recording(config, recording)
@@ -171,12 +179,13 @@ def replay_command(
     html_path: Path | None,
     junit_path: Path | None,
     only: tuple[str, ...],
+    concurrency: int,
     verbose: bool,
     recording: Path | None,
 ) -> None:
     """Replay recorded MCP calls and report what changed."""
     config = load_config(config_path, base_url=base_url, mcp_url=mcp_url)
-    session = Session(config, only)
+    session = Session(config, only, concurrency=concurrency)
     loaded = load_recording(recording or session.config.recording)
     run = partial(replay, session, loaded)
     _finish(session, "replay", run, json_path, html_path, junit_path, verbose)

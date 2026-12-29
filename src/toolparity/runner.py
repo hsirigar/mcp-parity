@@ -1,8 +1,12 @@
 """Execute contract cases through both interfaces and judge the answers."""
 
+import asyncio
 import time
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from datetime import UTC, datetime
-from typing import Any
+from itertools import groupby
+from typing import Any, TypeVar
 
 from mcp_types import Tool
 
@@ -10,7 +14,7 @@ from toolparity import __version__
 from toolparity.compare import MISSING, compare
 from toolparity.config import Case, Expectation, Mapping, Normalize, ParityConfig
 from toolparity.errors import ConfigError, TargetError
-from toolparity.mcp_client import McpClient
+from toolparity.mcp_client import McpClient, unsafe_reason
 from toolparity.models import (
     CheckResult,
     Dimension,
@@ -43,27 +47,38 @@ _ASSUMED = (
 )
 _SECURITY = {Dimension.AUTHENTICATION, Dimension.AUTHORIZATION, Dimension.TENANT_ISOLATION}
 _SCHEMA_CHECK = "tool schema matches OpenAPI"
+T = TypeVar("T")
+R = TypeVar("R")
 
 
 class Session:
     """A configuration together with the clients that act on it."""
 
-    def __init__(self, config: ParityConfig, only: tuple[str, ...] = ()) -> None:
+    def __init__(
+        self, config: ParityConfig, only: tuple[str, ...] = (), *, concurrency: int = 1
+    ) -> None:
+        if concurrency < 1:
+            raise ConfigError("concurrency must be at least 1")
+        self.concurrency = concurrency
         self.config = config
         self._only = [text.casefold() for text in only]
         self.rest = RestClient(config.target.base_url, config.timeout_seconds)
         self.mcp = McpClient(config.target.resolved_mcp_url, config.timeout_seconds)
         self.redactor = Redactor(config)
         self._openapi: dict[str, Any] | TargetError | None = None
+        self._tools: dict[str, Tool] | None = None
 
     def wants(self, check_id: str) -> bool:
         """Whether a check was selected with --only. Without it every check is."""
         return not self._only or any(text in check_id.casefold() for text in self._only)
 
-    async def list_tools(self) -> dict[str, Tool]:
+    async def list_tools(self, *, refresh: bool = False) -> dict[str, Tool]:
+        if self._tools is not None and not refresh:
+            return self._tools
         identity = self.config.identity(self.config.discovery_identity)
         try:
-            return await self.mcp.list_tools(identity.for_mcp())
+            self._tools = await self.mcp.list_tools(identity.for_mcp())
+            return self._tools
         except TargetError as exc:
             # This message can reach the terminal without passing through a report.
             raise TargetError(self.redactor.scrub(str(exc))) from None
@@ -129,12 +144,54 @@ def elapsed_ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000, 1)
 
 
+async def run_ordered(items: list[T], run: Callable[[T], Awaitable[R]], limit: int) -> list[R]:
+    """Bound the number of live tasks and preserve contract order, even on slow targets."""
+    if limit == 1 or len(items) < 2:
+        return [await run(item) for item in items]
+    pending = enumerate(items)
+    completed: dict[int, R] = {}
+
+    async def worker() -> None:
+        for index, item in pending:
+            completed[index] = await run(item)
+
+    async with asyncio.TaskGroup() as group:
+        for _ in range(min(limit, len(items))):
+            group.create_task(worker())
+    return [completed[index] for index in range(len(items))]
+
+
 async def run_checks(session: Session) -> list[CheckResult]:
     results = await check_schemas(session)
-    for mapping in session.config.mappings:
-        for case in mapping.cases:
-            if session.wants(f"{mapping.name}::{case.name}"):
-                results.append(await run_case(session, mapping, case))
+    cases = [
+        (mapping, case)
+        for mapping in session.config.mappings
+        for case in mapping.cases
+        if session.wants(f"{mapping.name}::{case.name}")
+    ]
+    tools: dict[str, Tool] = {}
+    if session.concurrency > 1 and any(m.read_only and m.rest.method == "GET" for m, _ in cases):
+        # If discovery is unavailable, keep the original serial order.
+        with suppress(TargetError):
+            tools = await session.list_tools()
+
+    def independent(pair: tuple[Mapping, Case]) -> bool:
+        mapping, _ = pair
+        tool = tools.get(mapping.mcp.tool)
+        return (
+            mapping.read_only
+            and mapping.rest.method == "GET"
+            and tool is not None
+            and unsafe_reason(tool) is None
+        )
+
+    async def execute(pair: tuple[Mapping, Case]) -> CheckResult:
+        return await run_case(session, *pair)
+
+    # Each write waits for all earlier reads and finishes before later cases start.
+    for parallel, batch in groupby(cases, independent):
+        limit = session.concurrency if parallel else 1
+        results.extend(await run_ordered(list(batch), execute, limit))
     return results
 
 
