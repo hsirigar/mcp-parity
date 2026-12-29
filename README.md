@@ -351,6 +351,8 @@ the same answers and enforce the same rules.
 uv sync
 uv run pytest              # starts real servers on free ports
 uv run ruff check . && uv run ruff format --check . && uv run mypy
+uv audit --locked
+uv run coverage run -m pytest && uv run coverage combine && uv run coverage report -m
 ```
 
 `uv.lock` pins every dependency; FastAPI is pinned to 0.169.0. The `Dockerfile` contains the toolkit and

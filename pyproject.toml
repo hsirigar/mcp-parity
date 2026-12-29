@@ -42,6 +42,7 @@ demo = [
 ]
 dev = [
     { include-group = "demo" },
+    "coverage>=7.10",
     "hypothesis>=6.100",
     "jsonschema>=4.18",
     "mypy>=1.13",
@@ -64,6 +65,12 @@ include = ["/src", "/README.md", "/LICENSE", "/parity.yaml"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-ra"
+
+[tool.coverage.run]
+branch = true
+source = ["toolparity"]
+patch = ["subprocess"]
+relative_files = true
 
 [tool.ruff]
 line-length = 100

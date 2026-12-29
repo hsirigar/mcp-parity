@@ -5,3 +5,5 @@ reports
 dist
 .*_cache
 .hypothesis
+.coverage*
+htmlcov
