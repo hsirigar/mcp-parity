@@ -2,7 +2,7 @@
 
 import re
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterator, Set
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -116,8 +116,11 @@ def compare_with_operation(
     *,
     notes: list[str] | None = None,
 ) -> list[Finding]:
-    rest_input = _rest_parameters(openapi, operation, mapping.rest)
-    mcp_input = _tool_parameters(_tool_input(tool))
+    document = Document(openapi, for_requests=True)
+    rest_input = _rest_parameters(openapi, operation, mapping.rest, document)
+    described = _rest_parameters(openapi, operation, mapping.rest, Document(openapi))
+    read_only = described.keys() - rest_input.keys()
+    mcp_input = _sendable_parameters(tool, read_only)
     if undescribed := _undescribed(mapping.rest, rest_input):
         # Every address contains these, so they are required. Their type is unknown.
         rest_input |= {
@@ -131,6 +134,7 @@ def compare_with_operation(
     findings = _compare_inputs(
         _without_implied_fields(rest_input),
         _without_implied_fields(mcp_input),
+        read_only,
         mapping,
         " ".join([_EXTRA_ARGUMENT, *advice, _INTENDED_ARGUMENT]),
     )
@@ -161,12 +165,11 @@ def compare_with_operation(
 
 
 def _rest_parameters(
-    openapi: Schema, operation: Schema, endpoint: RestEndpoint
+    openapi: Schema, operation: Schema, endpoint: RestEndpoint, document: Document
 ) -> dict[str, Parameter]:
     """Parameters under their MCP argument names."""
     mcp_names: dict[str, str] = {rest: mcp for mcp, rest in endpoint.arg_names.items()}
     parameters: dict[str, Parameter] = {}
-    document = Document(openapi)
     for raw in operation["parameters"]:
         parameter = _component(raw, openapi)
         # Headers and cookies carry credentials and metadata, not tool arguments.
@@ -227,13 +230,27 @@ def _json_content(container: Schema) -> Any:
     return None
 
 
-def _tool_input(tool: Tool) -> Node:
-    return Document(tool.input_schema).node(tool.input_schema)
+def _tool_input(tool: Tool, *, for_requests: bool = False) -> Node:
+    return Document(tool.input_schema, for_requests=for_requests).node(tool.input_schema)
 
 
 def _tool_parameters(schema: Node) -> dict[str, Parameter]:
     required = schema.content.get("required", [])
     return {name: Parameter(value, name in required) for name, value in _fields(schema).items()}
+
+
+def _sendable_parameters(tool: Tool, read_only: Set[str]) -> dict[str, Parameter]:
+    """The arguments of a tool, without those that are read-only according to both sides.
+
+    One that only the tool marks as read-only stays, because clients can send it all the same.
+    """
+    every = _tool_parameters(_tool_input(tool))
+    marked = _tool_parameters(_tool_input(tool, for_requests=True))
+    return {
+        name: marked.get(name, parameter)
+        for name, parameter in every.items()
+        if name in marked or name not in read_only
+    }
 
 
 def _rest_output(openapi: Schema, operation: Schema, result_path: str | None) -> Node:
@@ -305,7 +322,11 @@ def _without_implied(content: Schema) -> Schema:
 
 
 def _compare_inputs(
-    rest: dict[str, Parameter], mcp: dict[str, Parameter], mapping: Mapping, extra_hint: str
+    rest: dict[str, Parameter],
+    mcp: dict[str, Parameter],
+    read_only: Set[str],
+    mapping: Mapping,
+    extra_hint: str,
 ) -> list[Finding]:
     findings: list[Finding] = []
     mcp = {
@@ -334,7 +355,8 @@ def _compare_inputs(
 
     for name in sorted({*rest, *mcp} - set(mapping.schema_ignore)):
         if name not in rest:
-            message = f"The tool accepts '{name}', which the REST endpoint does not."
+            reason = "is read-only in REST" if name in read_only else "the REST endpoint does not"
+            message = f"The tool accepts '{name}', which {reason}."
             add("extra_argument", name, message, None, show(mcp[name].schema), extra_hint)
         elif name not in mcp:
             message = f"The REST endpoint accepts '{name}', which the tool does not."

@@ -643,6 +643,86 @@ def test_the_plain_name_of_json_is_preferred(media_type):
     assert exchanged(exchanging(content), STRING) == []
 
 
+def sending(properties, required=(), components=None, tool_required=(), **arguments):
+    """The differences between a tool and an operation with these body fields."""
+    body = {"type": "object", "properties": properties, "required": list(required)}
+    operation = {"requestBody": {"content": {"application/json": {"schema": body}}}}
+    openapi = {"paths": {"/a/{id}": {"post": operation}}, "components": components or {}}
+    rest = {"method": "POST", "path": "/a/{id}"}
+    return codes(openapi, tool(arguments, tool_required), rest=rest)
+
+
+READ_ONLY = {"readOnly": True}
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        {**STRING, **READ_ONLY},
+        {**OPTIONAL, **READ_ONLY},
+        {"type": ["string", "null"], **READ_ONLY},
+        {**STRING, "nullable": True, **READ_ONLY},
+        {"$ref": "#/components/schemas/Text", **READ_ONLY},
+        {"$ref": "#/components/schemas/Stamp"},
+        {"allOf": [{"$ref": "#/components/schemas/Text"}], **READ_ONLY},
+    ],
+)
+def test_a_field_that_only_the_server_sets_is_not_missing_from_the_tool(field):
+    schemas = {"Text": STRING, "Stamp": {**STRING, **READ_ONLY}}
+
+    def found(fields, required=(), **arguments):
+        return sending(fields, required, {"schemas": schemas}, title=STRING, **arguments)
+
+    fields = {"title": STRING, "at": field}
+    # OpenAPI requires such a field in responses only.
+    assert found(fields) == found(fields, ["at"]) == []
+    # A tool that accepts it lets clients supply what REST leaves to the server.
+    assert found(fields, at=STRING) == [("extra_argument", "arguments.at")]
+    # Unless both come from the same model.
+    assert found(fields, at={**STRING, **READ_ONLY}) == []
+    assert found({"title": STRING, "at": {**STRING, "readOnly": False}}) == [
+        ("missing_argument", "arguments.at")
+    ]
+
+
+def test_an_argument_that_only_the_tool_marks_as_read_only_is_still_reported():
+    owner = {**STRING, **READ_ONLY}
+    assert sending({"title": STRING}, title=STRING, owner=owner) == [
+        ("extra_argument", "arguments.owner")
+    ]
+    assert sending({"owner": INTEGER}, owner=owner) == [("argument_schema", "arguments.owner")]
+
+
+def test_read_only_fields_of_nested_and_inherited_models():
+    def user(**fields):
+        return {"type": "object", "properties": fields, "required": sorted(fields)}
+
+    marked = {**INTEGER, **READ_ONLY}
+    people = {"type": "array", "items": user(name=STRING, id=marked)}
+    assert sending({"people": people}, people={"type": "array", "items": user(name=STRING)}) == []
+    with_id = {"type": "array", "items": user(name=STRING, id=INTEGER)}
+    assert sending({"people": people}, people=with_id) == [("argument_schema", "arguments.people")]
+    # The mark and the requirement can be in different parts.
+    inherited = {"allOf": [user(name=STRING, id=INTEGER), {"properties": {"id": marked}}]}
+    assert sending({"owner": inherited}, owner=user(name=STRING)) == []
+
+
+def test_a_path_parameter_is_not_replaced_by_a_read_only_field_of_the_same_name():
+    operation = {
+        "parameters": [{"in": "path", "name": "id", "required": True, "schema": INTEGER}],
+        "requestBody": {
+            "content": {
+                "application/json": {
+                    "schema": {"type": "object", "properties": {"id": {**STRING, **READ_ONLY}}}
+                }
+            }
+        },
+    }
+    openapi = {"paths": {"/a/{id}": {"put": operation}}}
+    rest = {"method": "PUT", "path": "/a/{id}"}
+    assert codes(openapi, tool({"id": INTEGER}, ["id"]), rest=rest) == []
+
+
 def test_the_fields_of_an_optional_body():
     order = {
         "type": "object",
@@ -707,8 +787,9 @@ def test_models_that_refer_to_each_other_are_read_once(monkeypatch):
     subject = recursive_tool(linked(60), FIRST)
     assert codes(document(linked(60), "M0"), subject) == []
     assert changes(subject, subject) == ([], 0)
-    # For the input and output of REST, the tool, and both versions of the tool.
-    assert len(followed) == 60 * 8
+    # For the input and output of REST, the tool, and both versions of the tool. Only the first
+    # model is read again, once for each interface, to find its read-only fields.
+    assert len(followed) == 60 * 8 + 2
 
 
 def test_a_change_far_down_in_linked_models_is_reported_once_and_briefly():

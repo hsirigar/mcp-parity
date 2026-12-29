@@ -134,19 +134,32 @@ def _identity(content: Schema) -> str:
 
 
 class Document:
-    """Reads the schemas of one document. Every reference is followed once."""
+    """Reads the schemas of one document. Every reference is followed once.
 
-    def __init__(self, root: Schema) -> None:
+    With `for_requests`, fields that are `readOnly` are left out: only the server sets them, and
+    OpenAPI requires them in responses only.
+    """
+
+    def __init__(self, root: Schema, *, for_requests: bool = False) -> None:
         self._root = root
+        self._for_requests = for_requests
         self._referenced: dict[str, Node] = {}
 
     def node(self, schema: Any) -> Node:
+        # The mark can be next to a reference or in one part of `allOf`, so it is used only now.
+        if self._for_requests:
+            return transform(self._node(schema), _without_read_only)
         return _copy(self._node(schema), _simplified)
+
+    def _is_ignored(self, key: str, value: Any) -> bool:
+        if key == "readOnly" and value is True:
+            return not self._for_requests
+        return _is_annotation(key)
 
     def _node(self, schema: Any) -> Node:
         if isinstance(schema, dict) and isinstance(ref := schema.get("$ref"), str):
             others = {key: value for key, value in schema.items() if key != "$ref"}
-            if all(map(_is_annotation, others)):
+            if all(self._is_ignored(*other) for other in others.items()):
                 return self._target(ref)
             return combine([self._target(ref), self._node(others)])
         return Node(lambda: self._content(schema))
@@ -194,7 +207,7 @@ class Document:
         result: Schema = {
             key: value if key in _ONE | _MANY | _NAMED else _plain(value)
             for key, value in schema.items()
-            if not (_is_annotation(key) or key == "nullable" or value is None)
+            if not (self._is_ignored(key, value) or key == "nullable" or value is None)
         }
         # In OpenAPI 3.0 an exclusive bound is a flag next to the bound itself.
         for flag, bound in (("exclusiveMinimum", "minimum"), ("exclusiveMaximum", "maximum")):
@@ -233,27 +246,37 @@ def _plain(value: Any) -> Any:
     return [_plain(item) for item in value] if isinstance(value, list) else value
 
 
-def _split_default(schema: Schema, *without: str) -> tuple[Schema, Schema]:
-    default = {"default": schema["default"]} if "default" in schema else {}
-    dropped = {"default", *without}
-    return default, {key: value for key, value in schema.items() if key not in dropped}
+def _without_read_only(content: Schema) -> Schema:
+    result = {key: value for key, value in content.items() if key != "readOnly"}
+    fields = result.get("properties", {})
+    if hidden := {name for name, field in fields.items() if "readOnly" in field.content}:
+        result["properties"] = {n: field for n, field in fields.items() if n not in hidden}
+        result["required"] = [name for name in result["required"] if name not in hidden]
+    return result
+
+
+def _split_outer(schema: Schema, *without: str) -> tuple[Schema, Schema]:
+    """Separate what is about the field as a whole from what is about one of its types."""
+    outer: Schema = {key: schema[key] for key in ("default", "readOnly") if key in schema}
+    dropped = {*outer, *without}
+    return outer, {key: value for key, value in schema.items() if key not in dropped}
 
 
 def _with_null(schema: Schema) -> Schema:
     """OpenAPI 3.0 writes `nullable: true` where JSON Schema has a null type."""
-    default, inner = _split_default(schema, "nullable")
-    return {**default, "anyOf": [_without_null(inner), {"type": "null"}]}
+    outer, inner = _split_outer(schema, "nullable")
+    return {**outer, "anyOf": [_without_null(inner), {"type": "null"}]}
 
 
 def _one_type_each(schema: Schema, names: list[str]) -> Schema:
     """Write `type: [string, null]` as `anyOf`, which is what pydantic generates."""
     if len(names) == 1:
         return {**schema, "type": names[0]}
-    default, inner = _split_default(schema, "type")
+    outer, inner = _split_outer(schema, "type")
     if "null" in names:
         inner = _without_null(inner)
     return {
-        **default,
+        **outer,
         "anyOf": [{"type": "null"} if n == "null" else {**inner, "type": n} for n in names],
     }
 

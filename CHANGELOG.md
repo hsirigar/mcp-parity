@@ -18,6 +18,9 @@ so when it does.
 **Changed**
 
 - Hints mention FastAPI only if the OpenAPI document shows that the application uses it.
+- The schema check leaves out request fields that OpenAPI marks as `readOnly`, such as `created_at`. They were
+  reported as missing from the tool. This can also make the check stricter: a tool that accepts such a field
+  fails now, because it lets clients supply a value that REST leaves to the server.
 
 **Security**
 

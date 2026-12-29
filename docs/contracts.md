@@ -78,7 +78,8 @@ the result is selected or fields are ignored.
 ## Schema comparison
 
 `check` compares the operation's path and query parameters and JSON body fields to the tool's
-named arguments. Headers and cookies are outside this comparison. Use `schema_ignore` for
+named arguments. Headers and cookies are outside this comparison. Body fields marked `readOnly` are
+for the server to set, so a tool should not accept them. Use `schema_ignore` for
 intentionally different arguments. For a whole-body argument, the comparison includes the body
 schema as a single argument. When flattening fields into separate arguments, use explicit
 validation cases for constraints spanning multiple fields.
