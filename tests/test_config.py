@@ -34,6 +34,22 @@ def test_the_example_contract_is_valid():
     assert config.recording == CONTRACT.parent / "recordings/demo-orders.json"
 
 
+def test_implicit_anonymous_identity_sends_no_credentials(tmp_path):
+    config = load_config(write(tmp_path))
+    caller = config.identity(config.mappings[0].cases[0].identity)
+    assert caller.for_rest() == caller.for_mcp() == {}
+    for credentials in (
+        {"bearer_token": "synthetic-value"},
+        {"headers": {"X-Api-Key": "synthetic-value"}},
+        {"rest_headers": {"Authorization": "synthetic-value"}},
+        {"mcp_headers": {"Cookie": "synthetic-value"}},
+    ):
+        path = write(tmp_path, identities={"anonymous": credentials})
+        with pytest.raises(ConfigError, match="'anonymous' is reserved") as error:
+            load_config(path)
+        assert "synthetic-value" not in str(error.value)
+
+
 @pytest.mark.parametrize("dimension", ["authentication", "authorization", "tenant_isolation"])
 def test_security_cases_must_state_the_correct_decision(tmp_path, dimension):
     for expect in (None, {}, {"body": {"id": 1}}, {"must_not_contain": ["globex"]}):

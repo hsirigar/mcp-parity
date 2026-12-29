@@ -363,6 +363,11 @@ class ParityConfig(StrictModel):
 
     @model_validator(mode="after")
     def _check(self) -> Self:
+        if ANONYMOUS in self.identities:
+            raise ValueError(
+                "'anonymous' is reserved for requests without credentials. "
+                "Choose another identity name and select it with 'as'."
+            )
         names = [mapping.name for mapping in self.mappings]
         if duplicates := {name for name in names if names.count(name) > 1}:
             raise ValueError(f"duplicate mapping names: {sorted(duplicates)}")
@@ -372,7 +377,7 @@ class ParityConfig(StrictModel):
         return self
 
     def identity(self, name: str) -> Identity:
-        if name == ANONYMOUS and name not in self.identities:
+        if name == ANONYMOUS:
             return Identity()
         try:
             return self.identities[name]
