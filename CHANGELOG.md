@@ -3,6 +3,16 @@
 Notable changes to ToolParity. Before 1.0, a minor or patch release can make a check stricter. This file says
 so when it does.
 
+## Unreleased
+
+**Security**
+
+- More credentials are removed from reports and recordings: fields with several of them, such as `api_keys`,
+  `passwords` and `tokens`, other keys, such as `secret_key`, private keys, and keys of OpenAI, Stripe, AWS,
+  GitHub, GitLab, Slack and Google in any text. A number in a field such as `tokens` is a count and stays.
+  Make a recording again if it contains any of these.
+- `redact_fields` names further fields whose values are hidden.
+
 ## 0.1.4 (2026-12-29)
 
 **Added**

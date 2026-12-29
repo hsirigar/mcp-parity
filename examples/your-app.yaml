@@ -9,6 +9,7 @@ target:
 
 timeout_seconds: 10
 recording: recordings/my-api.json # relative to this file
+redact_fields: [iban] # hidden in reports and recordings, like password, api_key and similar names
 
 # Who requests are made as. `anonymous` always exists and sends no credentials.
 # Read credentials from the environment. The values of all headers are removed from reports and

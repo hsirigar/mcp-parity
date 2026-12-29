@@ -283,8 +283,10 @@ assumes that nobody does, because otherwise almost every new field would count a
   Every selected call to a missing or unsafe tool fails, even if `--only` excludes the schema check.
 - **No credentials.** Recordings store the *name* of an identity, never its headers. If a tool returns the
   value of a configured header, it is redacted, unless the header is listed in `public_headers` or the
-  value is shorter than six characters. Sensitive field names, bearer tokens, and JWTs are redacted too.
-  Everything else a tool returns is stored, so record against synthetic data.
+  value is shorter than six characters. The values of fields such as `password` and `api_keys` are redacted
+  too, and so are bearer tokens, JWTs, private keys and the keys of some well-known services. Add the names
+  of other fields to `redact_fields`. Everything else a tool returns is stored, so record against synthetic
+  data.
 
 ## Architecture
 

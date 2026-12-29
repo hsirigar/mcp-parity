@@ -368,6 +368,8 @@ class ParityConfig(StrictModel):
     discovery_identity: str = ANONYMOUS
     error_patterns: list[ErrorPattern] = Field(default_factory=list)
     normalize: Normalize = Field(default_factory=Normalize)
+    # Names of further response fields whose values never appear in a report or recording.
+    redact_fields: list[str] = Field(default_factory=list)
     recording: Path = Path("recordings/baseline.json")
     mappings: Annotated[list[Mapping], Field(min_length=1)]
 

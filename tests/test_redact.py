@@ -117,6 +117,74 @@ def test_the_values_of_a_finding_are_recognised_by_its_path(path, hidden):
     assert redactor().scrub(Finding(code="x", message="m", path=path)).expected is None
 
 
+@pytest.mark.parametrize(
+    "name",
+    [
+        *("api_keys", "apiKeys", "passwords", "passwds", "secrets", "tokens", "refresh_tokens"),
+        *("accessTokens", "private_keys", "session_ids", "cookies", "secret_key", "secretKeys"),
+        *("signing_key", "encryption-key", "passphrase"),
+    ],
+)
+def test_names_of_several_credentials_and_of_other_keys_are_recognised(name):
+    assert redactor().scrub({name: ["one", 2]}) == {name: [REDACTED, REDACTED]}
+    assert redactor().scrub({name: "one"}) == {name: REDACTED}
+    for index, value in (("[0]", 2), ("", ["one"])):
+        finding = Finding(code="x", message="m", path=f"$.{name}{index}", expected=value)
+        assert redactor().scrub(finding).expected in (REDACTED, [REDACTED])
+
+
+def test_a_number_of_credentials_is_not_a_credential():
+    usage = {"tokens": 1234, "max_tokens": 4096, "secrets": 3, "api_keys": 0, "passwords": 1}
+    assert redactor().scrub(usage) == usage
+    finding = Finding(code="x", message="m", path="$.usage.total_tokens", expected=1, actual=2)
+    assert redactor().scrub(finding) == finding
+    # One of them can be a number.
+    assert redactor().scrub({"token": 1234, "credentials": 1}) == {
+        "token": REDACTED,
+        "credentials": REDACTED,
+    }
+
+
+@pytest.mark.parametrize(
+    "secret",
+    [
+        "sk-proj-" + "Ab1" * 10,
+        "sk_live_" + "Ab1" * 8,
+        "rk_test_" + "Ab1" * 8,
+        "AKIA" + "ABCDEFGH12345678",
+        "ghp_" + "Ab1" * 12,
+        "github_pat_" + "Ab1" * 12,
+        "glpat-" + "Ab1" * 7,
+        "xoxb-" + "123-" * 4 + "abc",
+        "AIza" + "Ab1cd" * 7,
+        "-----BEGIN RSA PRIVATE KEY-----\nAb1\nAb2\n-----END RSA PRIVATE KEY-----",
+        "-----BEGIN PRIVATE KEY-----\nAb1 cut off",
+    ],
+)
+def test_well_known_credentials_are_recognised_in_any_text(secret):
+    assert redactor().scrub({"note": f"use {secret}"}) == {"note": f"use {REDACTED}"}
+
+
+def test_text_that_only_resembles_a_credential_is_kept():
+    for text in ("sk-bratislava-old-town-hall", "task-1234567890123456789", "AKIA", "ghp_short"):
+        assert redactor().scrub(text) == text
+
+
+def test_the_configuration_can_name_other_credential_fields():
+    config = load_config(CONTRACT, environ={})
+    config.redact_fields = ["PIN", "iban"]
+    value = {"pin": 1234, "rows": [{"IBAN": ["DE1"]}], "pin_count": 1, "x": {"iban": None}}
+    assert Redactor(config).scrub(value) == {
+        "pin": REDACTED,
+        "rows": [{"IBAN": [REDACTED]}],
+        "pin_count": 1,
+        "x": {"iban": None},
+    }
+    finding = Finding(code="x", message="m", path="$.rows[0].iban[0]", expected="DE1", actual="DE2")
+    clean = Redactor(config).scrub(finding)
+    assert (clean.expected, clean.actual) == (REDACTED, REDACTED)
+
+
 def test_ordinary_values_are_kept():
     value = {"tenant": "acme-tenant", "token_count": 3, "keyboard": "x", "total": 7499}
     assert redactor().scrub(value) == value
