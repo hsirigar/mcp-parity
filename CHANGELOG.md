@@ -15,6 +15,10 @@ so when it does.
   for `/tables/{table}`. Such mappings needed `check_schema: false`. If an address fits, the failed schema
   check suggests it.
 
+**Changed**
+
+- Hints mention FastAPI only if the OpenAPI document shows that the application uses it.
+
 **Security**
 
 - More credentials are removed from reports and recordings: fields with several of them, such as `api_keys`,

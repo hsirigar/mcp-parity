@@ -339,6 +339,21 @@ def test_two_rejections_of_an_expired_token_are_not_agreement(fixed_url, tmp_pat
     assert results["get_order::declared"].status is Status.PASSED
 
 
+@pytest.mark.parametrize(
+    ("document", "advice"), [("/openapi.json", True), ("/there-is-none", False)]
+)
+def test_an_open_tool_gets_advice_about_fastapi_only_if_the_app_uses_it(
+    broken_url, tmp_path, document, advice
+):
+    path = tmp_path / "parity.yaml"
+    contract = STALE.replace("declared, as: alice", "declared, dimension: authentication")
+    path.write_text(contract.replace('placeholder"', f'placeholder", openapi_url: {document}'))
+    findings = check(path, broken_url)["get_order::declared"].findings
+    [hint] = [finding.hint for finding in findings if finding.hint]
+    assert "Authenticate MCP requests too" in hint
+    assert ("app.mcp(auth=" in hint) is advice
+
+
 @pytest.mark.parametrize("written", ["2026-11-02T09:30:00Z", "2026-11-02T10:30:00+01:00"])
 def test_an_expected_timestamp_can_be_copied_from_the_response(fixed_url, tmp_path, written):
     path = tmp_path / "parity.yaml"

@@ -52,11 +52,12 @@ _JSON_TYPES = (
     r"application/\*",
     r"\*/\*",
 )
-_LEAKED_DEPENDENCY = (
-    "If the server should supply this value, clients can now supply or forge it. FastMCP does not "
-    "recognise FastAPI's Depends(): use Depends from fastmcp.dependencies for the tool. If the "
-    "argument is intended, list it in 'schema_ignore'."
+_EXTRA_ARGUMENT = "If the server should supply this value, clients can now supply or forge it."
+_FASTAPI_DEPENDENCY = (
+    "FastMCP does not recognise FastAPI's Depends(): use Depends from fastmcp.dependencies for "
+    "the tool."
 )
+_INTENDED_ARGUMENT = "If the argument is intended, list it in 'schema_ignore'."
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,11 @@ class SchemaChanges:
 
 
 # --- REST operation versus MCP tool ---------------------------------------------------------
+
+
+def is_fastapi(openapi: Schema) -> bool:
+    """Whether FastAPI wrote the document. It adds this model for its validation errors."""
+    return "HTTPValidationError" in openapi.get("components", {}).get("schemas", {})
 
 
 def find_operation(openapi: Schema, endpoint: RestEndpoint) -> Schema | None:
@@ -121,8 +127,12 @@ def compare_with_operation(
         if notes is not None:
             names = ", ".join(f"'{name}'" for name in undescribed)
             notes.append(f"The type of {names} was not compared. OpenAPI does not describe it.")
+    advice = [_FASTAPI_DEPENDENCY] if is_fastapi(openapi) else []
     findings = _compare_inputs(
-        _without_implied_fields(rest_input), _without_implied_fields(mcp_input), mapping
+        _without_implied_fields(rest_input),
+        _without_implied_fields(mcp_input),
+        mapping,
+        " ".join([_EXTRA_ARGUMENT, *advice, _INTENDED_ARGUMENT]),
     )
     rest_output = _rest_output(openapi, operation, mapping.rest.result_path)
     mcp_output = _tool_output(tool)
@@ -295,7 +305,7 @@ def _without_implied(content: Schema) -> Schema:
 
 
 def _compare_inputs(
-    rest: dict[str, Parameter], mcp: dict[str, Parameter], mapping: Mapping
+    rest: dict[str, Parameter], mcp: dict[str, Parameter], mapping: Mapping, extra_hint: str
 ) -> list[Finding]:
     findings: list[Finding] = []
     mcp = {
@@ -325,7 +335,7 @@ def _compare_inputs(
     for name in sorted({*rest, *mcp} - set(mapping.schema_ignore)):
         if name not in rest:
             message = f"The tool accepts '{name}', which the REST endpoint does not."
-            add("extra_argument", name, message, None, show(mcp[name].schema), _LEAKED_DEPENDENCY)
+            add("extra_argument", name, message, None, show(mcp[name].schema), extra_hint)
         elif name not in mcp:
             message = f"The REST endpoint accepts '{name}', which the tool does not."
             add("missing_argument", name, message, show(rest[name].schema), None)

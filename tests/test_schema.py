@@ -140,6 +140,23 @@ def test_an_address_with_fixed_parts_is_used_only_if_the_contract_names_it():
     assert requires_body(PER_TABLE, general.model_copy(update=ONE_TABLE))
 
 
+def test_advice_about_fastapi_is_given_only_for_a_fastapi_app():
+    def hint(schemas):
+        openapi = {**OPENAPI, "components": {**OPENAPI["components"], "schemas": schemas}}
+        entry = Mapping.model_validate(
+            {"name": "m", "rest": {"path": "/a/{id}"}, "mcp": {"tool": "t"}}
+        )
+        subject = tool({"id": ID, "size": schemas["S"], "principal": TEXT}, ["id"])
+        operation = find_operation(openapi, entry.rest)
+        [finding] = compare_with_operation(openapi, operation, subject, entry, entry.normalize)
+        return finding.hint
+
+    size = {"S": {"type": "string", "enum": ["s", "l"]}}
+    assert "FastAPI" not in hint(size) and "FastMCP" not in hint(size)
+    assert "schema_ignore" in hint(size)
+    assert "Depends" in hint(size | {"HTTPValidationError": {"type": "object"}})
+
+
 def changes(old: Tool, new: Tool):
     result = compare_tool_versions(old, new)
     return [finding.path for finding in result.breaking], len(result.compatible)

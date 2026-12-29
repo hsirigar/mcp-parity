@@ -39,6 +39,7 @@ from toolparity.schema import (
     compare_with_operation,
     find_operation,
     fitting_path,
+    is_fastapi,
     requires_body,
 )
 
@@ -50,8 +51,10 @@ _MASKED = (
 _UNCLASSIFIED = "Add an entry to 'error_patterns' so this message maps to an outcome."
 _OPEN_MCP = (
     "Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP "
-    "requests too, and enforce roles and tenants in code that both interfaces share. FastAPI "
-    "dependencies do not apply to tools: pass a FastMCP provider to app.mcp(auth=...)."
+    "requests too, and enforce roles and tenants in code that both interfaces share."
+)
+_OPEN_FASTAPI = (
+    " FastAPI dependencies do not apply to tools: pass a FastMCP provider to app.mcp(auth=...)."
 )
 _ASSUMED = (
     "A case without 'expect.outcome' must succeed. Check its credentials and arguments, or "
@@ -107,6 +110,12 @@ class Session:
         if isinstance(self._openapi, TargetError):
             raise self._openapi
         return self._openapi
+
+    async def uses_fastapi(self) -> bool:
+        try:
+            return is_fastapi(await self.openapi())
+        except TargetError:
+            return False
 
     async def observe_rest(self, mapping: Mapping, case: Case) -> Observation:
         headers = self.config.identity(case.identity).for_rest()
@@ -213,6 +222,9 @@ async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResul
     mcp = await session.observe_mcp(mapping, case.identity, case.for_mcp)
     options = session.config.normalize_for(mapping)
     findings = judge(case, rest, mcp, options)
+    for finding in findings:
+        if finding.hint == _OPEN_MCP and await session.uses_fastapi():
+            finding.hint += _OPEN_FASTAPI
     unreachable = Outcome.TRANSPORT_ERROR in (rest.outcome, mcp.outcome)
     return CheckResult(
         id=f"{mapping.name}::{case.name}",
