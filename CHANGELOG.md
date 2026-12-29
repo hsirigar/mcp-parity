@@ -27,6 +27,8 @@ so when it does.
 
 **Fixed**
 
+- The broken demo starts with FastMCP 4.2.12, which refuses to register a tool with a parameter that comes only
+  from FastAPI's `Depends()`. Its tool now takes the caller as an ordinary argument, which is the same mistake.
 - `error_patterns` apply if a server hides a tool by saying that it does not exist. The report recommended this,
   but it had no effect if the server answered with a protocol error, as the Go SDK does.
 - A misspelled tool name can no longer pass as an expected rejection. With FastMCP, an entry in `error_patterns`

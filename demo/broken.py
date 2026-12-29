@@ -135,13 +135,14 @@ def create_app() -> FastAPI:
 
     # --- Order status -----------------------------------------------------------------------
 
-    # DEFECT: one function for both interfaces. FastMCP does not know FastAPI's Depends(), so
-    # `principal` becomes an argument that any MCP client can forge or leave out.
-    @mcp.tool
     @app.get("/orders/{order_id}/status")
-    def get_order_status(
-        order_id: OrderId, principal: Annotated[Principal | None, Depends(rest_principal)] = None
-    ) -> OrderStatusView:
+    def read_order_status(order_id: OrderId, principal: RestUser) -> OrderStatusView:
+        return service.order_status(principal, order_id)
+
+    # DEFECT: the caller is an argument, which any MCP client can forge or leave out. FastMCP before
+    # 4.2.12 also made one out of a parameter with FastAPI's Depends(). Newer versions refuse that.
+    @mcp.tool
+    def get_order_status(order_id: OrderId, principal: Principal | None = None) -> OrderStatusView:
         """Get the fulfilment status of an order."""
         order = service.load_order(order_id)
         if order is None or (principal and order.tenant_id != principal.tenant_id):

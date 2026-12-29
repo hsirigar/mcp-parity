@@ -329,9 +329,10 @@ A multi-tenant order API on SQLite with synthetic data, using native `app.mcp()`
   constrained types, `app.mcp(auth=...)`, FastMCP's own `Depends` for the caller, and domain errors
   translated to `ToolError`.
 - [`demo/broken.py`](https://github.com/hsirigar/toolparity/blob/main/demo/broken.py) has mistakes that are easy to make, each labelled `DEFECT`. Two are
-  worth knowing about. Registering one function as both endpoint and tool turns a FastAPI
-  `Depends()` parameter into an argument that clients can forge. An `HTTPException` raised in a tool is
-  masked, so agents see `Error calling tool` instead of a 404.
+  worth knowing about. A tool that takes the caller as an argument lets clients forge it. FastMCP before
+  4.2.12 silently made such an argument out of a FastAPI `Depends()` parameter; newer versions refuse to
+  register the tool. An `HTTPException` raised in a tool is masked, so agents see `Error calling tool`
+  instead of a 404.
 - [`demo/regressed.py`](https://github.com/hsirigar/toolparity/blob/main/demo/regressed.py) is a later release of the fixed app, for `replay`.
 
 The broken app refuses requests that do not come from the loopback interface. Do not deploy it.

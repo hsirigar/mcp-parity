@@ -102,7 +102,7 @@ BROKEN = {
     "check_inventory::warehouse checks stock",
     "check_inventory::fully reserved stock is not available",
     "check_inventory::support may not check stock",
-    # get_order_status leaks `principal` and raises HTTPException.
+    # get_order_status takes `principal` as an argument and raises HTTPException.
     "get_order_status::tool schema matches OpenAPI",
     "get_order_status::anonymous caller is rejected",
     "get_order_status::another tenant's order is hidden",
@@ -140,7 +140,7 @@ def test_agreement_on_a_wrong_authorization_decision_fails(broken):
     assert [f.code for f in result.findings] == ["outcome", "outcome", "agreed_but_wrong"]
 
 
-def test_leaked_dependency_is_explained(broken):
+def test_a_caller_that_clients_can_forge_is_explained(broken):
     [finding] = broken["get_order_status::tool schema matches OpenAPI"].findings
     assert finding.path == "arguments.principal"
     assert "Depends" in finding.hint
