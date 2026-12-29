@@ -643,6 +643,34 @@ def test_the_plain_name_of_json_is_preferred(media_type):
     assert exchanged(exchanging(content), STRING) == []
 
 
+PATCHES = {"type": "array", "items": {"type": "object", "properties": {"op": STRING}}}
+
+
+@pytest.mark.parametrize("name", ["application/merge-patch+json", "application/hal+json", "*/*"])
+@pytest.mark.parametrize("version", ["", "; charset=utf-8"])
+def test_the_fields_are_preferred_to_a_json_patch(name, version):
+    # In this order, as huma writes them.
+    content = {
+        f"application/json-patch+json{version}": {"schema": PATCHES},
+        name: {"schema": OBJECT},
+    }
+    assert exchanged(exchanging(content), STRING) == []
+    assert exchanged(exchanging(content), INTEGER) != []
+
+
+def test_an_endpoint_that_accepts_only_a_json_patch():
+    operation = {
+        "requestBody": {"content": {"application/json-patch+json": {"schema": PATCHES}}},
+        "responses": {},
+    }
+    rest = {"method": "PATCH", "path": "/a/{id}", "body_arg": "changes"}
+    openapi = {"paths": {"/a/{id}": {"patch": operation}}}
+    assert codes(openapi, tool({"changes": PATCHES}), rest=rest) == []
+    assert codes(openapi, tool({"changes": STRING}), rest=rest) == [
+        ("argument_schema", "arguments.changes")
+    ]
+
+
 def sending(properties, required=(), components=None, tool_required=(), **arguments):
     """The differences between a tool and an operation with these body fields."""
     body = {"type": "object", "properties": properties, "required": list(required)}

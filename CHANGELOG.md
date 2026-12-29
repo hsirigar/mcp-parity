@@ -22,6 +22,11 @@ so when it does.
   reported as missing from the tool. This can also make the check stricter: a tool that accepts such a field
   fails now, because it lets clients supply a value that REST leaves to the server.
 
+**Fixed**
+
+- If a PATCH endpoint accepts a JSON Patch as well as a merge patch, the schema check compares the tool with the
+  merge patch, whichever comes first. With the JSON Patch, every argument of the tool looked like an extra one.
+
 **Security**
 
 - More credentials are removed from reports and recordings: fields with several of them, such as `api_keys`,

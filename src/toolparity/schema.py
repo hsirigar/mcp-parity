@@ -45,12 +45,15 @@ _OUTPUT_KEYWORDS = {
 }
 _MOST_DIFFERENCES = 10
 # How OpenAPI documents write the media type of JSON, the clearest first. Spring uses `*/*`.
+# A JSON Patch is a list of changes. The fields themselves are in the other types.
+_JSON_PATCH = r"application/json-patch\+json\s*(;.*)?"
 _JSON_TYPES = (
     r"application/json",
     r"application/json\s*;.*",
-    r"[^/;]+/[^/;]+\+json\s*(;.*)?",
+    rf"(?!{_JSON_PATCH})[^/;]+/[^/;]+\+json\s*(;.*)?",
     r"application/\*",
     r"\*/\*",
+    _JSON_PATCH,
 )
 _EXTRA_ARGUMENT = "If the server should supply this value, clients can now supply or forge it."
 _FASTAPI_DEPENDENCY = (
