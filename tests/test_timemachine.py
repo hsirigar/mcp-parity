@@ -7,7 +7,7 @@ import pytest
 from mcp_types import Tool
 
 from tests.conftest import CONTRACT
-from toolparity.config import Identity, load_config
+from toolparity.config import Expectation, Identity, load_config
 from toolparity.errors import ConfigError
 from toolparity.models import Dimension, Kind, Outcome, Status
 from toolparity.reporting import html, junit
@@ -280,3 +280,19 @@ def test_a_recording_keeps_the_schema_of_a_credential_argument():
 
     assert recorded("string").input_schema["properties"] == {"password": {"type": "string"}}
     assert compare_tool_versions(recorded("string"), recorded("integer")).breaking
+
+
+def test_a_recording_hides_what_a_result_path_selects_from_a_credential_field(fixed_url):
+    selecting = session(fixed_url)
+    selecting.config.redact_fields = ["items"]
+    mapping = selecting.config.mappings[0]
+    mapping.mcp.result_path = "items"
+    del selecting.config.mappings[1:], mapping.cases[1:]
+    mapping.cases[0].expect = Expectation()
+    selecting = Session(selecting.config)
+    recording, skipped = asyncio.run(record(selecting))
+    assert skipped == []
+    values = {value for item in recording.calls[0].data for value in item.values()}
+    assert values == {"[REDACTED]"}
+    results = asyncio.run(replay(selecting, recording))
+    assert {result.status for result in results} == {Status.PASSED}

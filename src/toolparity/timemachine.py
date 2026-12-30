@@ -124,7 +124,7 @@ def _to_call(
         args=args,
         outcome=seen.outcome,
         message=scrub(seen.message),
-        data=scrub(seen.data),
+        data=session.redactor.scrub_data(seen.data, mapping.name),
     )
 
 
@@ -311,7 +311,7 @@ async def _replay_call(session: Session, mapping: Mapping, call: RecordedCall) -
     # Redact before comparing, because the recorded side was redacted too.
     seen = seen.model_copy(
         update={
-            "data": session.redactor.scrub(seen.data),
+            "data": session.redactor.scrub_data(seen.data, mapping.name),
             "message": session.redactor.scrub(seen.message),
         }
     )

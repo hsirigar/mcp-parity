@@ -303,3 +303,44 @@ def test_only_text_and_data_of_the_application_are_searched():
 def test_list_values_under_a_sensitive_key_are_hidden():
     redactor = Redactor(load_config(CONTRACT, environ={}))
     assert "synthetic-value" not in str(redactor.scrub({"api_key": ["synthetic-value"]}))
+
+
+@pytest.mark.parametrize("side", ["rest", "mcp"])
+def test_what_a_result_path_selects_from_a_credential_field_is_hidden(side):
+    config = load_config(CONTRACT, environ={})
+    mapping = config.mappings[0]
+    getattr(mapping, side).result_path = "data.api_keys"
+    rows = [{"name": "ci", "key": "abc123xyz"}]
+    seen = Observation(outcome=Outcome.SUCCESS, data=rows)
+    findings = [
+        Finding(code="x", message="m", path="$[0].key", expected="abc123xyz", actual="abc"),
+        Finding(code="x", message="m", path="$", actual=rows),
+        Finding(code="x", message="m", path="arguments.key", expected={"type": "string"}),
+    ]
+
+    def result(name):
+        return CheckResult(
+            id="a::b",
+            mapping=name,
+            name="b",
+            kind=Kind.CONTRACT,
+            dimension=Dimension.RESPONSE,
+            status=Status.FAILED,
+            tool="a",
+            endpoint="GET /a",
+            expected={"outcome": ["success"], "body": rows},
+            rest=seen,
+            mcp=seen,
+            recorded=seen,
+            findings=findings,
+        )
+
+    redactor = Redactor(config)
+    clean = redactor.scrub_result(result(mapping.name))
+    assert "abc" not in repr(clean)
+    assert clean.rest.data == [{"name": REDACTED, "key": REDACTED}]
+    assert clean.findings[2] == findings[2]
+    assert "abc123xyz" in repr(result(mapping.name))
+    # Other mappings are not affected.
+    other = config.mappings[1].name
+    assert redactor.scrub_result(result(other)).rest.data == rows

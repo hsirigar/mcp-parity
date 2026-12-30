@@ -73,6 +73,14 @@ class Redactor:
                 if _SENSITIVE_KEY.search(name):
                     secrets.add(value)
         self._fields = {name.casefold() for name in config.redact_fields}
+        # What `result_path` selects no longer has the names above it. Both interfaces return the
+        # same values, so a credential field in either path hides the data of both.
+        self._selected = {
+            mapping.name: self._within(
+                mapping.mcp.result_path, self._within(mapping.rest.result_path)
+            )
+            for mapping in config.mappings
+        }
         self._addresses = {safe_url(address) for address in addresses if urlsplit(address).query}
         # Longest first, so a secret containing another one is replaced whole.
         self._secrets = sorted(
@@ -83,9 +91,16 @@ class Redactor:
 
     def scrub_result(self, result: CheckResult) -> CheckResult:
         clean = self._model(result)
+        for name in ("rest", "mcp", "recorded"):
+            if seen := getattr(result, name):
+                getattr(clean, name).data = self.scrub_data(seen.data, result.mapping)
+        selected = self._selected.get(result.mapping)
+        clean.findings = [self._finding(finding, selected) for finding in result.findings]
         if result.expected:
             # The outcomes are names of ToolParity as well, but not in a field of their own.
             expected = {key: self.scrub(value) for key, value in result.expected.items()}
+            if "body" in expected:
+                expected["body"] = self.scrub_data(result.expected["body"], result.mapping)
             clean.expected = expected | {"outcome": result.expected["outcome"]}
         return clean
 
@@ -93,20 +108,28 @@ class Redactor:
         changes = {name: self.scrub(value) for name, value in model if name not in _OWN_FIELDS}
         return model.model_copy(update=changes)
 
-    def _finding(self, finding: Finding) -> Finding:
+    def scrub_data(self, data: Any, mapping: str) -> Any:
+        """Clean what an interface returned for a mapping, after `result_path` was applied."""
+        return self._clean(data, self._selected.get(mapping))
+
+    def _finding(self, finding: Finding, selected: bool | None = None) -> Finding:
         """The two values stand alone here. Only the path tells which fields they come from."""
         clean = self._model(finding)
         path = finding.path or ""
         if path.startswith("$"):  # Other paths describe schemas.
-            counts: bool | None = None
-            for part in path.split("."):
-                name = without_indexes(part)
-                counts = self._inside(name, counts)
-                if name != part and counts:
-                    counts = False
+            counts = self._within(path, selected)
             clean.expected = self._clean(finding.expected, counts)
             clean.actual = self._clean(finding.actual, counts)
         return clean
+
+    def _within(self, path: str | None, counts: bool | None = None) -> bool | None:
+        """The same as `_inside` for each part of a path."""
+        for part in (path or "").split("."):
+            name = without_indexes(part)
+            counts = self._inside(name, counts)
+            if name != part and counts:
+                counts = False
+        return counts
 
     def _inside(self, name: Any, counts: bool | None) -> bool | None:
         """Whether numbers in a field are only counts, or None if the field holds no credential.
