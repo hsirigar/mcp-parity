@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from collections.abc import Iterator
 from collections.abc import Mapping as MappingABC
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated, Any, Literal, Self
 from urllib.parse import quote, urlsplit
@@ -48,6 +49,16 @@ def _http_url(value: str) -> str:
             "name or password are percent-encoded"
         )
     return value
+
+
+def is_local(url: str) -> bool:
+    """Whether an address leads to this computer."""
+    host = (urlsplit(url).hostname or "").rstrip(".")
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return host == "localhost" or host.endswith(".localhost")
+    return address.is_loopback or address.is_unspecified
 
 
 def _regex(value: str) -> str:

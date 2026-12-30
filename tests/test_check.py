@@ -3,10 +3,11 @@
 import asyncio
 
 import pytest
+from mcp_types import Tool, ToolAnnotations
 
 from tests.conftest import CONTRACT
-from toolparity.config import Case, Expectation, Normalize, ParityConfig, load_config
-from toolparity.errors import TargetError
+from toolparity.config import Case, Expectation, Normalize, ParityConfig, is_local, load_config
+from toolparity.errors import ConfigError, TargetError
 from toolparity.models import Observation, Outcome, Status
 from toolparity.reporting.html import render
 from toolparity.runner import Session, judge, run_checks, run_ordered
@@ -529,3 +530,58 @@ def test_reports_tell_an_expected_null_from_no_expectation(fixed_url):
         assert len(result.findings) == 2 * len(expect)
         report = session.report("check", 0, [result])
         assert ("Response includes" in render(report)) == bool(expect)
+
+
+@pytest.mark.parametrize(
+    ("url", "local"),
+    [
+        ("http://localhost:8000", True),
+        ("http://app.localhost", True),
+        ("http://127.0.0.2:1/x", True),
+        ("http://[::1]:8000", True),
+        ("http://0.0.0.0:8000", True),
+        ("https://api.example.com", False),
+        ("http://localhost.example.com", False),
+        ("http://127.0.0.1.example.com", False),
+        ("http://localhost@example.com", False),
+        ("http://10.0.0.1", False),
+        ("http://app:8000", False),
+    ],
+)
+def test_only_addresses_of_this_computer_are_local(url, local):
+    assert is_local(url) is local
+
+
+def writing(method="DELETE", tool="delete_item", **settings):
+    """A contract with one case for a target that cannot answer."""
+    mapping = {"name": "m", "rest": {"method": method, "path": "/a"}, "mcp": {"tool": tool}}
+    mapping |= {"check_schema": False, "cases": [{"name": "c"}], **settings}
+    target = {"base_url": "https://api.invalid", "mcp_url": "http://127.0.0.1:1/mcp"}
+    return ParityConfig.model_validate(
+        {"version": 1, "name": "t", "timeout_seconds": 1, "target": target, "mappings": [mapping]}
+    )
+
+
+def test_writes_elsewhere_need_permission():
+    with pytest.raises(ConfigError, match="m::c") as refused:
+        asyncio.run(run_checks(Session(writing())))
+    assert "--allow-writes" in str(refused.value)
+    for config, allowed in ((writing(), True), (writing(read_only=True), False)):
+        results = asyncio.run(run_checks(Session(config, allow_writes=allowed)))
+        assert [result.status for result in results] == [Status.ERROR]
+    assert asyncio.run(run_checks(Session(writing("GET"))))
+    # Checks that --only leaves out do not matter.
+    assert asyncio.run(run_checks(Session(writing(), ("other",)))) == []
+
+
+@pytest.mark.parametrize(("hint", "refused"), [(False, True), (True, False), (None, False)])
+def test_a_tool_that_declares_that_it_writes_needs_permission_even_for_a_get(hint, refused):
+    session = Session(writing("GET", read_only=True))
+    annotations = ToolAnnotations(read_only_hint=hint)
+    tool = Tool(name="delete_item", input_schema={"type": "object"}, annotations=annotations)
+    session._tools = {"delete_item": tool}
+    if refused:
+        with pytest.raises(ConfigError, match="can change data"):
+            asyncio.run(run_checks(session))
+    else:
+        assert asyncio.run(run_checks(session))

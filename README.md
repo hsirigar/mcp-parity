@@ -212,7 +212,7 @@ of an expired token, are a failure unless the case declares them. Cases about au
 tenant isolation must always state the outcome. `expect: { body: null }` means that both answer without data.
 
 For a write, let each interface use its own record. Otherwise the second call finds what the first one
-left behind:
+left behind. If the application is not on this computer, `check` runs writes only with `--allow-writes`:
 
 ```yaml
       - name: an admin can cancel an order
@@ -254,6 +254,7 @@ toolparity replay --config parity.yaml [--recording recording.json]
 | `--json`, `--html`, `--junit` | Write the report to a file. All formats show the same results |
 | `--verbose`, `-v` | List every check, not just failures |
 | `--require-recorded` | In a replay, fail if a read-only case is not in the recording. Otherwise it is listed as skipped |
+| `--allow-writes` | Run cases that can change data even if the target is not on this computer. `check` refuses to otherwise |
 | `--concurrency N` | Run up to N independent read-only cases at once during `check` or `replay`. Defaults to 1 |
 
 `validate --replay` additionally checks the local recording against the contract. Tool availability

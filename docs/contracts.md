@@ -52,7 +52,9 @@ For a PATCH endpoint that distinguishes omission from null, the following cases 
       args: {preferences: {language: en}}
 ```
 
-Use a disposable target. Each case calls both interfaces. For writes, use `rest_args` and
+Use a disposable target. Each case calls both interfaces. Unless the target is on this computer, `check` refuses
+cases that can change data without `--allow-writes`: those of a method other than GET that are not marked
+`read_only: true`, and those of a tool that the server declares as not read-only. For writes, use `rest_args` and
 `mcp_args` to override shared `args` with different record IDs. Only mark a mapping `read_only: true`
 when all its calls are safe to repeat. With `--concurrency N`, independent GET cases on these mappings
 can overlap when tool discovery succeeds and the tool allows it. All other contract cases run

@@ -19,6 +19,7 @@ from toolparity.config import (
     Normalize,
     ParityConfig,
     RestEndpoint,
+    is_local,
 )
 from toolparity.errors import ConfigError, TargetError
 from toolparity.mcp_client import McpClient, unsafe_reason
@@ -67,6 +68,7 @@ _ASSUMED = (
 )
 _NOT_COMPARED = "The data was not compared, because 'compare_data' is false."
 _SECURITY = {Dimension.AUTHENTICATION, Dimension.AUTHORIZATION, Dimension.TENANT_ISOLATION}
+_MOST_WRITES = 10
 _SCHEMA_CHECK = "tool schema matches OpenAPI"
 T = TypeVar("T")
 R = TypeVar("R")
@@ -76,12 +78,23 @@ class Session:
     """A configuration together with the clients that act on it."""
 
     def __init__(
-        self, config: ParityConfig, only: tuple[str, ...] = (), *, concurrency: int = 1
+        self,
+        config: ParityConfig,
+        only: tuple[str, ...] = (),
+        *,
+        concurrency: int = 1,
+        allow_writes: bool = False,
     ) -> None:
         if concurrency < 1:
             raise ConfigError("concurrency must be at least 1")
         self.concurrency = concurrency
         self.config = config
+        target = config.target
+        addresses = (target.base_url, target.resolved_mcp_url)
+        # Where calls that can change data need permission, because it may be in use by others.
+        self._protected = [
+            safe_url(address) for address in addresses if not (allow_writes or is_local(address))
+        ]
         self._only = [text.casefold() for text in only]
         self.rest = RestClient(config.target.base_url, config.timeout_seconds)
         self.mcp = McpClient(config.target.resolved_mcp_url, config.timeout_seconds)
@@ -92,6 +105,31 @@ class Session:
     def wants(self, check_id: str) -> bool:
         """Whether a check was selected with --only. Without it every check is."""
         return not self._only or any(text in check_id.casefold() for text in self._only)
+
+    async def require_permission(self, calls: list[tuple[Mapping, str]]) -> None:
+        """Refuse calls that can change data, given with their names, unless that is allowed."""
+        if not self._protected or not calls:
+            return
+        tools: dict[str, Tool] = {}
+        with suppress(TargetError):  # The calls themselves will report the problem.
+            tools = await self.list_tools()
+
+        def can_write(mapping: Mapping) -> bool:
+            tool = tools.get(mapping.mcp.tool)
+            if tool is not None and unsafe_reason(tool):
+                return True
+            return mapping.rest.method != "GET" and not mapping.read_only
+
+        if writes := [name for mapping, name in calls if can_write(mapping)]:
+            shown = "".join(f"\n  {name}" for name in writes[:_MOST_WRITES])
+            if len(writes) > _MOST_WRITES:
+                shown += f"\n  and {len(writes) - _MOST_WRITES} more"
+            raise ConfigError(
+                f"{self._protected[0]} is not on this computer, and these can change data there:"
+                f"{shown}\nNone of them was sent. If changing data there is intended, use "
+                "--allow-writes (allow_writes=True in Python). If a POST changes nothing, mark its "
+                "mapping 'read_only: true'."
+            )
 
     async def list_tools(self, *, refresh: bool = False) -> dict[str, Tool]:
         if self._tools is not None and not refresh:
@@ -200,13 +238,16 @@ async def run_ordered(items: list[T], run: Callable[[T], Awaitable[R]], limit: i
 
 
 async def run_checks(session: Session) -> list[CheckResult]:
-    results = await check_schemas(session)
     cases = [
         (mapping, case)
         for mapping in session.config.mappings
         for case in mapping.cases
         if session.wants(f"{mapping.name}::{case.name}")
     ]
+    await session.require_permission(
+        [(mapping, f"{mapping.name}::{case.name}") for mapping, case in cases]
+    )
+    results = await check_schemas(session)
     tools: dict[str, Tool] = {}
     if session.concurrency > 1 and any(m.read_only and m.rest.method == "GET" for m, _ in cases):
         # If discovery is unavailable, keep the original serial order.

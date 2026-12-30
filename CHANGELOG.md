@@ -3,6 +3,15 @@
 Notable changes to ToolParity. Before 1.0, a minor or patch release can make a check stricter. This file says
 so when it does.
 
+## Unreleased
+
+**Changed**
+
+- `check` refuses to run cases that can change data if the target is not on this computer, and ends with exit
+  code 2 before it sends any case. Use `--allow-writes` if that is intended, for example for `http://app:8000`
+  in CI. This concerns mappings with a method other than GET, unless they are marked `read_only: true`, and
+  tools that the server declares as not read-only.
+
 ## 0.2.0 (2026-12-29)
 
 **Added**
