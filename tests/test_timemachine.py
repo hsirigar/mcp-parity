@@ -4,6 +4,7 @@ import time
 
 import httpx2
 import pytest
+from mcp_types import Tool
 
 from tests.conftest import CONTRACT
 from toolparity.config import Identity, load_config
@@ -11,7 +12,14 @@ from toolparity.errors import ConfigError
 from toolparity.models import Dimension, Kind, Outcome, Status
 from toolparity.reporting import html, junit
 from toolparity.runner import Session, run_checks
-from toolparity.timemachine import load_recording, record, replay, save_recording
+from toolparity.schema import compare_tool_versions
+from toolparity.timemachine import (
+    _redacted,
+    load_recording,
+    record,
+    replay,
+    save_recording,
+)
 
 
 def session(url, path=CONTRACT):
@@ -261,3 +269,14 @@ def test_selected_call_on_a_removed_tool_cannot_vanish(fixed_url):
     ]
     assert results[1].findings[0].code == "tool_removed"
     assert results[1].mcp is None
+
+
+def test_a_recording_keeps_the_schema_of_a_credential_argument():
+    def recorded(kind):
+        schema = {"type": "object", "properties": {"password": {"type": kind}}}
+        tool = Tool(name="login", input_schema=schema)
+        session = Session(load_config(CONTRACT, environ={}))
+        return Tool.model_validate(_redacted(session, tool))
+
+    assert recorded("string").input_schema["properties"] == {"password": {"type": "string"}}
+    assert compare_tool_versions(recorded("string"), recorded("integer")).breaking

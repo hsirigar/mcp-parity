@@ -131,7 +131,7 @@ def _to_call(
 def _redacted(session: Session, tool: Tool) -> dict[str, Any]:
     fields = {"description", "input_schema", "output_schema", "annotations"}
     dump = tool.model_dump(mode="json", by_alias=True, exclude_none=True, include=fields)
-    return {"name": tool.name, **session.redactor.scrub(dump)}
+    return {"name": tool.name, **session.redactor.scrub_schema(dump)}
 
 
 def save_recording(recording: Recording, path: Path) -> None:

@@ -3,6 +3,16 @@
 Notable changes to ToolParity. Before 1.0, a minor or patch release can make a check stricter. This file says
 so when it does.
 
+## Unreleased
+
+**Security**
+
+- Reports and recordings hide everything inside a credential field, also if it holds an object, as in
+  `"api_keys": [{"name": "ci", "key": "..."}]` or `"credentials": {"user": "...", "value": "..."}`. Only plain
+  values and lists of them were hidden, and the same was true of `redact_fields`. Numbers in a field such as
+  `tokens` are counts and stay, as in `"tokens": {"input": 100}`. If a report or recording contains such an
+  object, make it again and replace the credentials.
+
 ## 0.1.5 (2026-12-29)
 
 **Added**

@@ -87,8 +87,46 @@ def test_a_list_in_a_credential_field_is_hidden_like_a_single_value():
     value = {"api_key": ["one", 2, None], "password": [["one"], {"name": "x", "token": "one"}]}
     clean = redactor().scrub(value)
     assert clean["api_key"] == [REDACTED, REDACTED, None]
-    # An object has names of its own, which say what is a credential.
-    assert clean["password"] == [[REDACTED], {"name": "x", "token": REDACTED}]
+    assert clean["password"] == [[REDACTED], {"name": REDACTED, "token": REDACTED}]
+
+
+@pytest.mark.parametrize(
+    ("value", "clean"),
+    [
+        (
+            {"api_keys": [{"name": "ci", "key": "abc123xyz"}]},
+            {"api_keys": [{"name": REDACTED, "key": REDACTED}]},
+        ),
+        (
+            {"credentials": {"user": "ana", "value": "hunter2", "pin": 1234, "last": None}},
+            {"credentials": {"user": REDACTED, "value": REDACTED, "pin": REDACTED, "last": None}},
+        ),
+        (
+            {"internal_note": {"text": "private", "more": {"lines": ["private", 2]}}},
+            {"internal_note": {"text": REDACTED, "more": {"lines": [REDACTED, REDACTED]}}},
+        ),
+        # Counts stay readable, but nothing else next to them does.
+        (
+            {"tokens": {"input": 100, "by_day": {"mon": 2.5}, "value": "abc", "password": 1234}},
+            {
+                "tokens": {"input": 100, "by_day": {"mon": 2.5}}
+                | {"value": REDACTED, "password": REDACTED}
+            },
+        ),
+    ],
+)
+def test_everything_in_the_object_of_a_credential_field_is_hidden(value, clean):
+    config = load_config(CONTRACT, environ={})
+    config.redact_fields = ["internal_note"]
+    assert Redactor(config).scrub(value) == clean
+
+
+def test_a_schema_describes_a_credential_field_without_holding_a_credential():
+    schema = {"properties": {"password": {"type": "string"}, "token": True}, "required": ["token"]}
+    assert redactor().scrub_schema(schema) == schema
+    examples = {"examples": [{"password": "one"}], "default": {"credentials": {"value": "one"}}}
+    assert "one" not in str(redactor().scrub_schema(examples | {"description": "x"}))
+    assert "demo-acme-admin" not in str(redactor().scrub_schema({"title": ["demo-acme-admin"]}))
 
 
 @pytest.mark.parametrize(
@@ -97,7 +135,10 @@ def test_a_list_in_a_credential_field_is_hidden_like_a_single_value():
         ("$.api_key", True),
         ("$.rows[2].password", True),
         ("$.rows[2].api_key[0]", True),
-        ("$.password.length", False),
+        ("$.credentials.value", True),
+        ("$.api_keys[0].key", True),
+        ("$.rows[1].credentials.user.name", True),
+        ("$[0].password", True),
         ("$.total", False),
         ("$", False),
         # What a schema says about a field is not its value.
@@ -138,6 +179,9 @@ def test_a_number_of_credentials_is_not_a_credential():
     assert redactor().scrub(usage) == usage
     finding = Finding(code="x", message="m", path="$.usage.total_tokens", expected=1, actual=2)
     assert redactor().scrub(finding) == finding
+    for path, hidden in (("$.rows[0].tokens.input", False), ("$.tokens[0].input", True)):
+        finding = Finding(code="x", message="m", path=path, expected=1, actual=2)
+        assert (redactor().scrub(finding).expected == REDACTED) is hidden
     # One of them can be a number.
     assert redactor().scrub({"token": 1234, "credentials": 1}) == {
         "token": REDACTED,

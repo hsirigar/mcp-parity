@@ -42,6 +42,8 @@ _OWN_FIELDS = {
     *("id", "mapping", "name", "kind", "dimension", "status", "tool", "identity"),
     *("outcome", "code", "expected_label", "actual_label", "hint"),
 }
+# Keywords of JSON Schema that hold values instead of descriptions of values.
+_SCHEMA_EXAMPLES = {"const", "default", "enum", "example", "examples"}
 # Replacing very short values would corrupt unrelated text.
 _MIN_SECRET_LENGTH = 6
 
@@ -92,45 +94,69 @@ class Redactor:
         return model.model_copy(update=changes)
 
     def _finding(self, finding: Finding) -> Finding:
-        """The two values stand alone here. Only the path tells which field they come from."""
+        """The two values stand alone here. Only the path tells which fields they come from."""
         clean = self._model(finding)
-        # A response may itself be an array, as in $[0].password.
-        path = without_indexes(finding.path or "")
-        if path.startswith("$."):  # Other paths describe schemas.
-            name = path.rpartition(".")[2]
-            listed = str(finding.path).endswith("]")
-            clean.expected = self._field(name, finding.expected, listed)
-            clean.actual = self._field(name, finding.actual, listed)
+        path = finding.path or ""
+        if path.startswith("$"):  # Other paths describe schemas.
+            counts: bool | None = None
+            for part in path.split("."):
+                name = without_indexes(part)
+                counts = self._inside(name, counts)
+                if name != part and counts:
+                    counts = False
+            clean.expected = self._clean(finding.expected, counts)
+            clean.actual = self._clean(finding.actual, counts)
         return clean
 
-    def _field(self, name: Any, value: Any, listed: bool = False) -> Any:
-        """The value of a field. If the name is that of a credential, so is each value in a list."""
-        if isinstance(name, str) and self._is_sensitive(name):
-            if isinstance(value, list):
-                return [self._field(name, item, listed=True) for item in value]
-            is_number = isinstance(value, int | float)
-            if is_number and not listed and name.casefold() not in self._fields:
-                return value if _SEVERAL.search(name) else REDACTED
-            if is_number or isinstance(value, str):
-                return REDACTED
-        return self.scrub(value)
+    def _inside(self, name: Any, counts: bool | None) -> bool | None:
+        """Whether numbers in a field are only counts, or None if the field holds no credential.
+
+        `counts` is the same for the object that contains the field, so everything in a credential
+        field is hidden, however deep.
+        """
+        if not isinstance(name, str) or not self._is_sensitive(name):
+            return counts
+        several = _SEVERAL.search(name) is not None and name.casefold() not in self._fields
+        return several and counts is not False
 
     def _is_sensitive(self, name: str) -> bool:
         return name.casefold() in self._fields or _SENSITIVE_KEY.search(name) is not None
 
     def scrub(self, value: Any) -> Any:
+        return self._clean(value, None)
+
+    def _clean(self, value: Any, counts: bool | None) -> Any:
         if isinstance(value, Finding):
             return self._finding(value)
         if isinstance(value, BaseModel):
             return self._model(value)
         if isinstance(value, dict):
             return {
-                self._text(key) if isinstance(key, str) else key: self._field(key, item)
+                self._name(key): self._clean(item, self._inside(key, counts))
                 for key, item in value.items()
             }
         if isinstance(value, list):
-            return [self.scrub(item) for item in value]
+            # A number in a list is one of the credentials, not how many there are.
+            return [self._clean(item, None if counts is None else False) for item in value]
+        if counts is not None and isinstance(value, str | int | float):
+            return value if counts and not isinstance(value, str) else REDACTED
         return self._text(value) if isinstance(value, str) else value
+
+    def scrub_schema(self, value: Any) -> Any:
+        """Clean a JSON Schema. The schema of a field such as `password` is not a credential."""
+        if isinstance(value, dict):
+            return {
+                self._name(key): self._clean(item, None)
+                if key in _SCHEMA_EXAMPLES
+                else self.scrub_schema(item)
+                for key, item in value.items()
+            }
+        if isinstance(value, list):
+            return [self.scrub_schema(item) for item in value]
+        return self._text(value) if isinstance(value, str) else value
+
+    def _name(self, key: Any) -> Any:
+        return self._text(key) if isinstance(key, str) else key
 
     def _text(self, text: str) -> str:
         if self._addresses:

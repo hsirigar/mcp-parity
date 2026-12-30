@@ -17,7 +17,7 @@ mapping, tool schema and identity. Only a live run can verify the server's curre
 | `discovery_identity` | Caller for OpenAPI and MCP discovery. Defaults to `anonymous`. Cross-origin OpenAPI requests omit identity headers. |
 | `error_patterns` | Ordered regular expressions and error outcomes for MCP tool errors, and for protocol errors with which a server rejects a call. Custom rules precede built-in rules. They also apply if a server hides a tool from a caller by saying that it does not exist, provided that `discovery_identity` can see the tool. |
 | `normalize` | Comparison options shared by mappings. |
-| `redact_fields` | Names of response fields to hide in reports and recordings, in addition to names such as `password` and `api_keys`. Case is ignored. |
+| `redact_fields` | Names of response fields to hide in reports and recordings, in addition to names such as `password` and `api_keys`. Everything inside such a field is hidden, also in objects and lists. Case is ignored. |
 | `recording` | Recording path relative to the contract file. Defaults to `recordings/baseline.json`. |
 | `mappings` | Required nonempty list of named REST and MCP pairs. |
 
