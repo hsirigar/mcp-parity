@@ -221,6 +221,46 @@ left behind. If the application is not on this computer, `check` runs writes onl
         mcp_args: { order_id: 2 }
 ```
 
+### Use it from pytest
+
+`toolparity.testing` runs the checks of a contract as pytest tests, and calls its mappings one by one. Use it
+if a test needs a login, setup, cleanup, or the ID of a record that it has just created:
+
+```python
+import pytest
+from toolparity.testing import Parity
+
+parity = Parity("parity.yaml")  # the application has to be running
+
+
+@pytest.mark.parametrize("check_id", parity.ids())
+def test_contract(check_id):
+    parity.run(check_id)
+
+
+@pytest.fixture
+def order():
+    created = parity.rest("create_order", {"sku": "A-1", "units": 2}, identity="alice")
+    yield created
+    parity.rest("cancel_order", {"order_id": created["id"]}, identity="alice")
+
+
+def test_a_new_order_can_be_read(order):
+    parity.check("get_order", {"order_id": order["id"]}, identity="alice", body={"units": 2})
+
+
+def test_a_new_order_is_hidden_from_others(order):
+    parity.check("get_order", {"order_id": order["id"]}, identity="bob", outcome="not_found")
+```
+
+- `check` calls both interfaces, compares them, and returns the data of each as `.rest` and `.mcp`. It takes
+  the settings of a case: `rest_args`, `mcp_args`, `outcome`, `body`, `must_not_contain`, and `ignore_fields`.
+- `rest` and `mcp` call one interface and return its data.
+- A difference fails the test with the same explanation as a report, without credentials. The returned data is
+  not redacted, so do not print it.
+- For a login, get the token in Python and pass it on: `Parity("parity.yaml", environ={"ALICE_TOKEN": token})`.
+- Writes to another computer need `Parity(..., allow_writes=True)`.
+
 ### How answers are compared
 
 Both answers become an *outcome* (`success`, `unauthenticated`, `forbidden`, `not_found`,
@@ -336,6 +376,7 @@ flowchart LR
 | `schema_graph` | Reads JSON Schemas, following each reference once |
 | `runner` | Runs cases and judges them against the contract and each other |
 | `timemachine` | Record and replay |
+| `testing` | The Python API for pytest |
 | `redact`, `reporting` | Credential removal and the output formats |
 
 ## The demo applications
@@ -357,10 +398,11 @@ The broken app refuses requests that do not come from the loopback interface. Do
 ## Limitations
 
 - Only Streamable HTTP is supported, not stdio or SSE. Only tools are tested, not resources or prompts.
-- Requests are independent: there is no setup, teardown, or passing of values between cases. `check`
-  runs every case it is given on **both** interfaces, so a write happens twice. Use a disposable database,
-  and `rest_args` and `mcp_args` where a write only works once.
-- Credentials are static headers. There is no OAuth flow; put a valid token in an environment variable.
+- The cases of a contract are independent: there is no setup, teardown, or passing of values between them. Use
+  [pytest](#use-it-from-pytest) for that. `check` runs every case it is given on **both** interfaces, so a
+  write happens twice. Use a disposable database, and `rest_args` and `mcp_args` where a write only works once.
+- Credentials are static headers. There is no OAuth flow. Put a valid token in an environment variable, or get
+  one in Python and pass it to `Parity`.
 - MCP error outcomes depend on message text, because the protocol has no error categories for tools.
 - The schema check needs an OpenAPI document. Set `check_schema: false` without one.
   A missing output schema produces a note by default. Set `require_output_schema: true` on a

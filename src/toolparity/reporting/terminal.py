@@ -1,5 +1,6 @@
 """Terminal output."""
 
+import io
 import json
 import re
 from typing import Any
@@ -58,6 +59,14 @@ def render(report: Report, console: Console, *, verbose: bool = False) -> None:
     if unseen_notes:
         console.print(f"[dim]{unseen_notes} more note(s). Use --verbose to see them.[/dim]")
     console.print(_summary(report))
+
+
+def explain(result: CheckResult) -> str:
+    """The details of one result as plain text. It has to be redacted already."""
+    console = Console(file=io.StringIO(), width=100, color_system=None, force_terminal=False)
+    with console.capture() as captured:
+        console.print(_details(result))
+    return captured.get().rstrip()
 
 
 def _matrix(report: Report) -> Table:

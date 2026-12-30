@@ -5,6 +5,11 @@ so when it does.
 
 ## Unreleased
 
+**Added**
+
+- `toolparity.testing.Parity` uses a contract from Python. It runs the checks of a contract as pytest tests, and
+  calls mappings one by one, so that a test can log in, create a record, use its ID, and clean up.
+
 **Changed**
 
 - `check` refuses to run cases that can change data if the target is not on this computer, and ends with exit

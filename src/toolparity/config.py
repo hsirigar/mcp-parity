@@ -346,33 +346,37 @@ class Mapping(StrictModel):
         if duplicates := [name for name, count in counts.items() if count > 1]:
             raise ValueError(f"duplicate case names: {sorted(duplicates)}")
         for case in self.cases:
-            sent = {self.rest.arg_names.get(arg, arg) for arg in case.for_rest}
-            if missing := set(self.rest.path_params) - sent:
-                raise ValueError(
-                    f"case '{case.name}' has no argument for path parameter(s) {sorted(missing)}"
-                )
-            placed = list(self.rest.place(case.for_rest))
-            lost = sorted(arg for arg, part, _, _ in placed if part == "field")
-            if self.rest.body_arg and lost:
-                raise ValueError(
-                    f"case '{case.name}' would not send {lost} to REST, because the argument "
-                    f"'{self.rest.body_arg}' is the whole body. List it in 'query_args' if REST "
-                    "needs it, or move it to 'mcp_args' if only the tool does"
-                )
-            places = [(part, name) for _, part, name, _ in placed]
-            if clashes := {name for part, name in places if places.count((part, name)) > 1}:
-                raise ValueError(
-                    f"case '{case.name}' has more than one argument that is called "
-                    f"{sorted(clashes)} in the REST request, so only one of them would be sent"
-                )
-            filled = set(self.rest.fill_path(case.for_rest).split("/"))
-            if (filled - set(self.rest.path.split("/"))) & {".", ".."}:
-                # HTTP clients resolve these before they send the request.
-                raise ValueError(
-                    f"case '{case.name}' puts '.' or '..' into the path {self.rest.path}, "
-                    "so the REST request would go to another endpoint"
-                )
+            self.check_case(case)
         return self
+
+    def check_case(self, case: Case) -> None:
+        """Raise a ValueError if REST would not receive every argument of the case."""
+        sent = {self.rest.arg_names.get(arg, arg) for arg in case.for_rest}
+        if missing := set(self.rest.path_params) - sent:
+            raise ValueError(
+                f"case '{case.name}' has no argument for path parameter(s) {sorted(missing)}"
+            )
+        placed = list(self.rest.place(case.for_rest))
+        lost = sorted(arg for arg, part, _, _ in placed if part == "field")
+        if self.rest.body_arg and lost:
+            raise ValueError(
+                f"case '{case.name}' would not send {lost} to REST, because the argument "
+                f"'{self.rest.body_arg}' is the whole body. List it in 'query_args' if REST "
+                "needs it, or move it to 'mcp_args' if only the tool does"
+            )
+        places = [(part, name) for _, part, name, _ in placed]
+        if clashes := {name for part, name in places if places.count((part, name)) > 1}:
+            raise ValueError(
+                f"case '{case.name}' has more than one argument that is called "
+                f"{sorted(clashes)} in the REST request, so only one of them would be sent"
+            )
+        filled = set(self.rest.fill_path(case.for_rest).split("/"))
+        if (filled - set(self.rest.path.split("/"))) & {".", ".."}:
+            # HTTP clients resolve these before they send the request.
+            raise ValueError(
+                f"case '{case.name}' puts '.' or '..' into the path {self.rest.path}, "
+                "so the REST request would go to another endpoint"
+            )
 
 
 class ParityConfig(StrictModel):

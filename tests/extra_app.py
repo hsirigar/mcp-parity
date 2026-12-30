@@ -3,7 +3,7 @@
 import time
 from typing import Annotated, Any
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Body, FastAPI, Header, HTTPException
 from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import Middleware
@@ -204,3 +204,37 @@ def profile_tool() -> ToolResult:
 def write() -> str:
     writes.append("x")
     return "written"
+
+
+notes: dict[int, str] = {}
+
+
+def add_note(text: str) -> dict[str, Any]:
+    number = len(notes) + 100
+    notes[number] = text
+    return {"id": number, "text": text}
+
+
+@app.post("/notes", status_code=201)
+def create_note(text: Annotated[str, Body(embed=True)]) -> dict[str, Any]:
+    return add_note(text)
+
+
+@mcp.tool(name="create_note")
+def create_note_tool(text: str) -> dict[str, Any]:
+    return add_note(text)
+
+
+@app.get("/notes/{note_id}")
+def get_note(note_id: int) -> dict[str, Any]:
+    if note_id not in notes:
+        raise HTTPException(404, "no such note")
+    return {"id": note_id, "text": notes[note_id]}
+
+
+@mcp.tool(name="get_note")
+def get_note_tool(note_id: int) -> dict[str, Any]:
+    if note_id not in notes:
+        raise ToolError("not_found: no such note")
+    # A defect to find.
+    return {"id": note_id, "text": notes[note_id].removesuffix("!")}

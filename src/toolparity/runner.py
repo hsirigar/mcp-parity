@@ -69,7 +69,7 @@ _ASSUMED = (
 _NOT_COMPARED = "The data was not compared, because 'compare_data' is false."
 _SECURITY = {Dimension.AUTHENTICATION, Dimension.AUTHORIZATION, Dimension.TENANT_ISOLATION}
 _MOST_WRITES = 10
-_SCHEMA_CHECK = "tool schema matches OpenAPI"
+SCHEMA_CHECK = "tool schema matches OpenAPI"
 T = TypeVar("T")
 R = TypeVar("R")
 
@@ -322,8 +322,8 @@ def judge(case: Case, rest: Observation, mcp: Observation, options: Normalize) -
         return unreachable
 
     findings = [
-        *_judge_interface("REST", rest, case, options),
-        *_judge_interface("MCP", mcp, case, options),
+        *judge_interface("REST", rest, case, options),
+        *judge_interface("MCP", mcp, case, options),
     ]
     if rest.outcome is not mcp.outcome:
         findings.append(
@@ -362,7 +362,7 @@ def judge(case: Case, rest: Observation, mcp: Observation, options: Normalize) -
     return findings
 
 
-def _judge_interface(name: str, seen: Observation, case: Case, options: Normalize) -> list[Finding]:
+def judge_interface(name: str, seen: Observation, case: Case, options: Normalize) -> list[Finding]:
     expect = case.expect
     findings: list[Finding] = []
     if seen.outcome not in expect.outcome:
@@ -430,13 +430,16 @@ def _plain(value: Any) -> Any:
     return None if value is MISSING else value
 
 
-async def check_schemas(session: Session) -> list[CheckResult]:
+async def check_schemas(
+    session: Session, mappings: list[Mapping] | None = None
+) -> list[CheckResult]:
     """Compare each tool's declared schema with the OpenAPI operation it is mapped to."""
-    mappings = [
-        mapping
-        for mapping in session.config.mappings
-        if mapping.check_schema and session.wants(f"{mapping.name}::{_SCHEMA_CHECK}")
-    ]
+    if mappings is None:
+        mappings = [
+            mapping
+            for mapping in session.config.mappings
+            if mapping.check_schema and session.wants(f"{mapping.name}::{SCHEMA_CHECK}")
+        ]
     if not mappings:
         return []
     try:
@@ -484,9 +487,9 @@ def _unknown_operation(openapi: dict[str, Any], endpoint: RestEndpoint) -> Findi
 
 def _schema_result(mapping: Mapping, status: Status, findings: list[Finding]) -> CheckResult:
     return CheckResult(
-        id=f"{mapping.name}::{_SCHEMA_CHECK}",
+        id=f"{mapping.name}::{SCHEMA_CHECK}",
         mapping=mapping.name,
-        name=_SCHEMA_CHECK,
+        name=SCHEMA_CHECK,
         kind=Kind.SCHEMA,
         dimension=Dimension.SCHEMA,
         status=status,
