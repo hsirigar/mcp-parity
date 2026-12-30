@@ -458,6 +458,22 @@ def _setting(location: tuple[str | int, ...]) -> str:
     return ".".join(parts) or "(top level)"
 
 
+def validate_config(
+    raw: dict[str, Any], source: str, environ: MappingABC[str, str] | None = None
+) -> ParityConfig:
+    try:
+        return ParityConfig.model_validate(_expand(raw, os.environ if environ is None else environ))
+    except ValidationError as exc:
+        # `input` is left out: it can contain credentials.
+        problems = [
+            f"  {_setting(error['loc'])}: {error['msg']}"
+            for error in exc.errors(include_input=False, include_url=False)
+        ]
+        raise ConfigError(
+            f"{source} is not a valid configuration:\n" + "\n".join(problems)
+        ) from None
+
+
 def load_config(
     path: Path,
     *,
@@ -480,16 +496,7 @@ def load_config(
     target = raw.get("target")
     if isinstance(target, dict):
         target.update({k: v for k, v in {"base_url": base_url, "mcp_url": mcp_url}.items() if v})
-    try:
-        expanded = _expand(raw, os.environ if environ is None else environ)
-        config = ParityConfig.model_validate(expanded)
-    except ValidationError as exc:
-        # `input` is left out: it can contain credentials.
-        problems = [
-            f"  {_setting(error['loc'])}: {error['msg']}"
-            for error in exc.errors(include_input=False, include_url=False)
-        ]
-        raise ConfigError(f"{path} is not a valid configuration:\n" + "\n".join(problems)) from None
+    config = validate_config(raw, str(path), environ)
     if not config.recording.is_absolute():
         config.recording = path.parent / config.recording
     return config

@@ -120,8 +120,8 @@ def compare_with_operation(
     notes: list[str] | None = None,
 ) -> list[Finding]:
     document = Document(openapi, for_requests=True)
-    rest_input = _rest_parameters(openapi, operation, mapping.rest, document)
-    described = _rest_parameters(openapi, operation, mapping.rest, Document(openapi))
+    rest_input = rest_parameters(openapi, operation, mapping.rest, document)
+    described = rest_parameters(openapi, operation, mapping.rest, Document(openapi))
     read_only = described.keys() - rest_input.keys()
     mcp_input = _sendable_parameters(tool, read_only)
     if undescribed := _undescribed(mapping.rest, rest_input):
@@ -170,21 +170,21 @@ def compare_with_operation(
     return findings
 
 
-def _rest_parameters(
+def rest_parameters(
     openapi: Schema, operation: Schema, endpoint: RestEndpoint, document: Document
 ) -> dict[str, Parameter]:
     """Parameters under their MCP argument names."""
     mcp_names: dict[str, str] = {rest: mcp for mcp, rest in endpoint.arg_names.items()}
     parameters: dict[str, Parameter] = {}
     for raw in operation["parameters"]:
-        parameter = _component(raw, openapi)
+        parameter = component(raw, openapi)
         # Headers and cookies carry credentials and metadata, not tool arguments.
         if parameter.get("in") in ("path", "query"):
             name = str(parameter["name"])
             schema = document.node(parameter.get("schema"))
             required = parameter.get("required", False)
             parameters[mcp_names.get(name, name)] = Parameter(schema, required)
-    request_body = _component(operation.get("requestBody", {}), openapi)
+    request_body = component(operation.get("requestBody", {}), openapi)
     body = document.node(_json_content(request_body))
     if endpoint.body_arg:
         required = request_body.get("required", False)
@@ -214,10 +214,10 @@ def _undescribed(endpoint: RestEndpoint, described: dict[str, Parameter]) -> lis
 def requires_body(openapi: Schema, endpoint: RestEndpoint) -> bool:
     """Whether a request without a body would be rejected."""
     operation = find_operation(openapi, endpoint) or {}
-    return bool(_component(operation.get("requestBody", {}), openapi).get("required"))
+    return bool(component(operation.get("requestBody", {}), openapi).get("required"))
 
 
-def _component(value: Schema, root: Schema) -> Schema:
+def component(value: Schema, root: Schema) -> Schema:
     """Follow a reference to a non-schema component, such as a shared parameter."""
     target: Any = value
     if isinstance(ref := value.get("$ref"), str):
@@ -236,11 +236,11 @@ def _json_content(container: Schema) -> Any:
     return None
 
 
-def _tool_input(tool: Tool, *, for_requests: bool = False) -> Node:
+def tool_input(tool: Tool, *, for_requests: bool = False) -> Node:
     return Document(tool.input_schema, for_requests=for_requests).node(tool.input_schema)
 
 
-def _tool_parameters(schema: Node) -> dict[str, Parameter]:
+def tool_parameters(schema: Node) -> dict[str, Parameter]:
     required = schema.content.get("required", [])
     return {name: Parameter(value, name in required) for name, value in _fields(schema).items()}
 
@@ -250,8 +250,8 @@ def _sendable_parameters(tool: Tool, read_only: Set[str]) -> dict[str, Parameter
 
     One that only the tool marks as read-only stays, because clients can send it all the same.
     """
-    every = _tool_parameters(_tool_input(tool))
-    marked = _tool_parameters(_tool_input(tool, for_requests=True))
+    every = tool_parameters(tool_input(tool))
+    marked = tool_parameters(tool_input(tool, for_requests=True))
     return {
         name: marked.get(name, parameter)
         for name, parameter in every.items()
@@ -262,7 +262,7 @@ def _sendable_parameters(tool: Tool, read_only: Set[str]) -> dict[str, Parameter
 def _rest_output(openapi: Schema, operation: Schema, result_path: str | None) -> Node:
     for status, response in sorted(operation.get("responses", {}).items()):
         if status.startswith("2"):
-            schema = _json_content(_component(response, openapi))
+            schema = _json_content(component(response, openapi))
             if schema is not None:
                 return _descend(Document(openapi).node(schema), result_path)
     return ANYTHING
@@ -589,7 +589,7 @@ def _unless_null(schema: Node) -> Node | None:
 
 def compare_tool_versions(old: Tool, new: Tool) -> SchemaChanges:
     changes = SchemaChanges()
-    _input_changes(_tool_input(old), _tool_input(new), changes)
+    _input_changes(tool_input(old), tool_input(new), changes)
     before, after = (_output_shape(_tool_output(tool)) for tool in (old, new))
     for item in _output_differences(before, after, []):
         name, path = item.path.rpartition(".")[2], f"output{item.path.removeprefix('$')}"
@@ -633,7 +633,7 @@ def _object_rules(schema: Node) -> Node:
 
 
 def _input_changes(before: Node, after: Node, changes: SchemaChanges) -> None:
-    old, new = _tool_parameters(before), _tool_parameters(after)
+    old, new = tool_parameters(before), tool_parameters(after)
     old_rules, new_rules = _object_rules(before), _object_rules(after)
     groups = Groups(before, after, old_rules, new_rules)
     if not groups.same(old_rules, new_rules):

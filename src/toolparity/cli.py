@@ -18,6 +18,7 @@ from rich.console import Console
 
 from toolparity import __version__
 from toolparity.config import load_config
+from toolparity.draft import draft
 from toolparity.errors import ConfigError, ParityError, TargetError
 from toolparity.models import CheckResult
 from toolparity.reporting import html, junit, terminal
@@ -102,6 +103,46 @@ def main() -> None:
     # Client libraries log failed requests, which are expected here and reported as results.
     for name in ("fastmcp", "mcp", "httpx2"):
         logging.getLogger(name).setLevel(logging.CRITICAL)
+
+
+@main.command()
+@click.option("--base-url", required=True, help="Address of the REST API.")
+@click.option(
+    "--mcp-url", default="/mcp", show_default=True, help="A path below the base URL, or a URL."
+)
+@click.option("--openapi-url", default="/openapi.json", show_default=True, help="The same.")
+@click.option(
+    "--token-env",
+    metavar="NAME",
+    help="Environment variable with a bearer token. The contract contains only its name.",
+)
+@click.option("--output", "-o", type=_FILE, default="parity.yaml", show_default=True)
+@click.option("--force", is_flag=True, help="Replace the file if it exists.")
+def init(
+    base_url: str,
+    mcp_url: str,
+    openapi_url: str,
+    token_env: str | None,
+    output: Path,
+    force: bool,
+) -> None:
+    """Draft a contract from the endpoints and tools of a running application."""
+    if output.exists() and not force:
+        raise ConfigError(f"{output} already exists. Use --force to replace it")
+    result = asyncio.run(draft(base_url, mcp_url, openapi_url, token_env))
+    console = Console()
+    _write(output, result.text, console)
+    total = len(result.pairs) + len(result.unmatched)
+    console.print(f"Matched {len(result.pairs)} of {total} tools with an endpoint:")
+    for pair in result.pairs:
+        note = " [yellow](guessed, please check)[/]" if pair.guessed else ""
+        console.print(f"  {escape(pair.tool.name)}  {escape(str(pair.operation))}{note}")
+    for name in result.unmatched:
+        console.print(f"  [yellow]{escape(name)}  no endpoint found[/]")
+    console.print(
+        f"Next, run [bold]toolparity check -c {escape(str(output))}[/] to compare their schemas. "
+        "Then add cases: only you know who may see what."
+    )
 
 
 @main.command()

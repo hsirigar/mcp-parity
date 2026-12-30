@@ -1,6 +1,9 @@
 # Writing a ToolParity contract
 
-Start with [a complete example](../examples/your-app.yaml) or the [order demo](../parity.yaml).
+Run `toolparity init --base-url URL` against the running application to draft one, or start with
+[a complete example](../examples/your-app.yaml) or the [order demo](../parity.yaml). `init` pairs a tool with
+an endpoint if their names fit, and its arguments decide between several. Check the pairs marked as guessed,
+replace each `FILL_IN`, and add the cases that only you can know. It never replaces a file without `--force`.
 Use `toolparity validate -c parity.yaml` to catch mistakes before a request reaches the application.
 Add `--replay` to check that the recording parses and every recorded call has a matching read-only
 mapping, tool schema and identity. Only a live run can verify the server's current tools and permissions.

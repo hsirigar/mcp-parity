@@ -148,7 +148,21 @@ the official TypeScript SDK are recognised too. Other servers may need a few `er
 The schema check reads `openapi_url`, which is `/openapi.json` unless you set it. The document can be JSON or
 YAML, and can be on another host, which receives no credentials.
 
-Describe the endpoints and tools that should be equivalent:
+Start your application and let `init` draft the contract:
+
+```bash
+export API_TOKEN=...              # if the application needs a bearer token
+toolparity init --base-url http://127.0.0.1:8000 --token-env API_TOKEN
+toolparity check                  # compares the schemas of all pairs it found
+```
+
+`init` reads the OpenAPI document and the tool list, and writes the pairs whose names and arguments fit to
+`parity.yaml`. It marks those it guessed and lists the tools it could not match. The file contains the name
+of the variable, never the token. For reads that need no arguments, it also adds a case that compares the
+answers.
+
+It does not guess which answers are correct, because the application would then approve its own mistakes. Who
+may see what is up to you. Add cases like these:
 
 ```yaml
 version: 1
@@ -226,6 +240,7 @@ Both answers become an *outcome* (`success`, `unauthenticated`, `forbidden`, `no
 ### Commands
 
 ```bash
+toolparity init --base-url URL [--mcp-url /mcp] [--openapi-url /openapi.json] [--token-env NAME] [--output parity.yaml]
 toolparity validate --config parity.yaml [--replay]
 toolparity check  --config parity.yaml [--replay]
 toolparity record --config parity.yaml [--output recording.json]
@@ -313,6 +328,7 @@ flowchart LR
 | Module | Responsibility |
 | --- | --- |
 | `config` | YAML models, validation, environment variables |
+| `draft` | Pairs endpoints with tools for `init` |
 | `rest_client`, `mcp_client` | One real request each, with timeouts |
 | `normalize` | Raw answers to outcomes and comparable data |
 | `compare`, `schema` | Differences between values and between JSON Schemas |

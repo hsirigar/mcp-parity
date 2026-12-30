@@ -5,6 +5,12 @@ so when it does.
 
 ## Unreleased
 
+**Added**
+
+- `toolparity init --base-url URL` drafts a contract from the OpenAPI document and the tool list of a running
+  application. `toolparity check` can compare the schemas of the pairs right away. Cases about who may see what
+  are left to you, because an application cannot say which of its answers are correct.
+
 **Security**
 
 - Reports and recordings hide everything inside a credential field, also if it holds an object, as in
