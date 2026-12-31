@@ -1,14 +1,17 @@
 """The contract against real servers: the central integration."""
 
 import asyncio
+import io
 
 import pytest
 from mcp_types import Tool, ToolAnnotations
+from rich.console import Console
 
 from tests.conftest import CONTRACT
 from toolparity.config import Case, Expectation, Normalize, ParityConfig, is_local, load_config
 from toolparity.errors import ConfigError, TargetError
 from toolparity.models import Observation, Outcome, Status
+from toolparity.reporting import terminal
 from toolparity.reporting.html import render
 from toolparity.runner import Session, judge, run_checks, run_ordered
 
@@ -585,3 +588,111 @@ def test_a_tool_that_declares_that_it_writes_needs_permission_even_for_a_get(hin
             asyncio.run(run_checks(session))
     else:
         assert asyncio.run(run_checks(session))
+
+
+HIDDEN_RECORD = """
+version: 1
+name: Hidden record
+target: {base_url: "http://placeholder"}
+identities: {ada: {bearer_token: demo-acme-admin}, gil: {bearer_token: demo-globex-admin}}
+discovery_identity: ada
+mappings:
+  - name: get_order_status
+    rest: {path: "/orders/{order_id}/status"}
+    mcp: {tool: get_order_status}
+    cases:
+      - name: hidden
+        dimension: tenant_isolation
+        as: ada
+        args: {order_id: 2001}
+        expect: {outcome: not_found}
+  - name: get_order
+    rest: {path: "/orders/{order_id}"}
+    mcp: {tool: get_order}
+    cases:
+      - {name: owner, as: gil, args: {order_id: 2001}}
+"""
+
+
+@pytest.mark.parametrize(
+    ("change", "proven"),
+    [
+        (("", ""), True),
+        # The same address, but nobody has to see the record.
+        (
+            ("args: {order_id: 2001}}", "args: {order_id: 2001}, expect: {outcome: not_found}}"),
+            False,
+        ),
+        (("as: gil, args: {order_id: 2001}", "as: ada, args: {order_id: 1001}"), False),
+        # Each interface can be asked for its own record. Here, one of them does not exist.
+        (
+            (
+                "args: {order_id: 2001}\n",
+                "args: {order_id: 2001}\n        mcp_args: {order_id: 2999}\n",
+            ),
+            False,
+        ),
+    ],
+)
+def test_a_hidden_record_has_to_exist(fixed_url, tmp_path, change, proven):
+    path = tmp_path / "parity.yaml"
+    path.write_text(HIDDEN_RECORD.replace(*change))
+    config = load_config(path, base_url=fixed_url, environ={})
+    session = Session(config)
+    results = asyncio.run(run_checks(session))
+    hidden = next(result for result in results if result.name == "hidden")
+    assert (hidden.status, hidden.unproven) == (Status.PASSED, not proven)
+    report = session.report("check", 0, results)
+    console = Console(file=io.StringIO(), width=300)
+    terminal.render(report, console)
+    for text in (console.file.getvalue(), render(report), report.model_dump_json()):
+        assert ("No case shows that /orders/2" in text) is not proven
+
+
+def test_a_field_of_an_expected_body_can_name_the_record():
+    def unproven(name, body):
+        case = {"name": "a", "dimension": "authorization", "expect": {"outcome": "not_found"}}
+        other = {"name": "o", "rest": {"path": "/orders"}, "mcp": {"tool": "o"}}
+        mapping = {"name": "c", "rest": {"path": f"/c/{{{name}}}/x"}, "mcp": {"tool": "c"}}
+        mapping["cases"] = [case | {"args": {name: 3}}]
+        other["cases"] = [{"name": "b", "expect": {"body": body}}]
+        config = ParityConfig.model_validate(
+            {
+                "version": 1,
+                "name": "t",
+                "target": {"base_url": "http://a"},
+                "mappings": [mapping, other],
+            }
+        )
+        return config.unproven_records(config.mappings[0], config.mappings[0].cases[0])
+
+    assert unproven("customer_id", {"customer_id": 3}) == []
+    assert unproven("customer_id", {"customer_id": 4}) == ["/c/3"]
+    assert unproven("customer_id", [{"customer_id": 3}]) == ["/c/3"]
+    # This can be the id of anything.
+    assert unproven("id", {"id": 3}) == ["/c/3"]
+
+
+def test_a_record_below_another_shows_that_both_exist():
+    def mapping(name, path, args, **case):
+        cases = [{"name": "c", "args": args, **case}]
+        return {"name": name, "rest": {"path": path}, "mcp": {"tool": name}, "cases": cases}
+
+    hidden = {"dimension": "tenant_isolation", "expect": {"outcome": "not_found"}}
+    for number, expected in ((3, []), (30, ["/customers/3"])):
+        mappings = [
+            mapping("customer", "/customers/{c}", {"c": 3}, **hidden),
+            mapping("order", "/customers/{c}/orders/{o}", {"c": number, "o": 1}),
+        ]
+        config = ParityConfig.model_validate(
+            {"version": 1, "name": "t", "target": {"base_url": "http://a"}, "mappings": mappings}
+        )
+        first = config.mappings[0]
+        assert config.unproven_records(first, first.cases[0]) == expected
+
+
+def test_the_demo_contract_shows_that_every_hidden_record_exists():
+    config = load_config(CONTRACT, environ={})
+    for mapping in config.mappings:
+        for case in mapping.cases:
+            assert config.unproven_records(mapping, case) == []

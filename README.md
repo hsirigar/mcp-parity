@@ -173,6 +173,7 @@ target:
 
 identities:
   alice: { bearer_token: "${ALICE_TOKEN}" }
+  bob: { bearer_token: "${BOB_TOKEN}" }
 discovery_identity: alice
 
 mappings:
@@ -190,7 +191,15 @@ mappings:
         as: alice
         args: { order_id: 2 }
         expect: { outcome: not_found, must_not_contain: [other-tenant] }
+      - name: its owner can read it
+        dimension: tenant_isolation
+        as: bob
+        args: { order_id: 2 }
+        expect: { outcome: success }
 ```
+
+The last case matters. A record that was never created is hidden from everybody, so without it the case before
+it would pass on an empty database, even if every tool were open. `check` says so if such a case is missing.
 
 [examples/your-app.yaml](https://github.com/hsirigar/toolparity/blob/main/examples/your-app.yaml)
 shows JSON bodies, renamed arguments and fields, response envelopes, ignored fields, tolerances, and

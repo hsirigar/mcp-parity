@@ -67,6 +67,13 @@ agree. `expect.body` checks a subset of successful responses. Arrays must have e
 An explicit `body: null` requires no data. `must_not_contain` checks case-sensitive text before
 the result is selected or fields are ignored.
 
+A case that expects a record to be hidden also passes if the record was never created. For each security case
+that expects `not_found`, add one in which somebody who may see the record must succeed. `check` adds a visible
+note to a passed case if the contract has none: no case that must succeed is about the same address or one below
+it, such as `/orders/2` for `/orders/{order_id}/status`, and none expects a body with a field such
+as `order_id` that has this value. A field that is only called `id` does not count, because it does not say what it
+identifies. Cases whose address has no parameter are not examined.
+
 ## Response comparison
 
 - Set `rest.result_path` or `mcp.result_path` to select a field inside an envelope, such as

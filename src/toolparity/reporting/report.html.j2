@@ -139,7 +139,7 @@
     <thead><tr><th>Result</th><th>Check</th><th>Caller</th><th>Expected</th><th>REST</th><th>MCP</th></tr></thead>
     <tbody>
     {% for result in security %}
-    <tr><td>{{ badge(result.status) }}</td><td>{{ result.name }}<br><span class="muted">{{ result.mapping }} · {{ labels[result.dimension] }}</span></td>
+    <tr><td>{{ badge(result.status) }}</td><td>{{ result.name }}<br><span class="muted">{{ result.mapping }} · {{ labels[result.dimension] }}{% if result.unproven %}<br>{{ result.notes | join(" ") }}{% endif %}</span></td>
       <td>{{ result.identity }}</td><td>{{ result.expected.outcome | join(" or ") }}</td>{% for seen in (result.rest, result.mcp) %}<td{% if seen.outcome not in result.expected.outcome %} class="failed"{% endif %}>{{ seen.outcome }}</td>{% endfor %}</tr>
     {% endfor %}
     </tbody>

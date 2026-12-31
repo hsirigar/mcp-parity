@@ -9,6 +9,9 @@ so when it does.
 
 - `toolparity.testing.Parity` uses a contract from Python. It runs the checks of a contract as pytest tests, and
   calls mappings one by one, so that a test can log in, create a record, use its ID, and clean up.
+- `check` adds a visible note to a passed security case that expects `not_found` if no other case shows that the
+  record exists. Such a case also passes if the record was never created. The result and the exit code stay the
+  same.
 
 **Changed**
 

@@ -50,7 +50,7 @@ def render(report: Report, console: Console, *, verbose: bool = False) -> None:
     for result in report.results:
         if result.findings or (verbose and result.notes):
             console.print(_details(result))
-        elif result.kind is Kind.SCHEMA or result.status is Status.SKIPPED:
+        elif result.kind is Kind.SCHEMA or result.status is Status.SKIPPED or result.unproven:
             subject = result.mapping if result.kind is Kind.SCHEMA else result.id
             for note in result.notes:
                 console.print(Text(visible(f"{subject}: {note}"), style="yellow"))

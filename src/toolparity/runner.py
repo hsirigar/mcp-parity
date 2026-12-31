@@ -67,6 +67,10 @@ _ASSUMED = (
     "declare the outcome if this one is correct."
 )
 _NOT_COMPARED = "The data was not compared, because 'compare_data' is false."
+_UNPROVEN = (
+    "No case shows that {} exists, so this one would also pass if it was never created. Add a case "
+    "in which someone who may see it must succeed."
+)
 _SECURITY = {Dimension.AUTHENTICATION, Dimension.AUTHORIZATION, Dimension.TENANT_ISOLATION}
 _MOST_WRITES = 10
 SCHEMA_CHECK = "tool schema matches OpenAPI"
@@ -287,6 +291,10 @@ async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResul
     notes = mcp.notes if findings else []
     if options.compare_data is False and rest.outcome is mcp.outcome is Outcome.SUCCESS:
         notes = [_NOT_COMPARED]  # The notes of the answer explain differences in the data.
+    unproven: list[str] = []
+    if not findings and rest.outcome is Outcome.NOT_FOUND:
+        unproven = session.config.unproven_records(mapping, case)
+        notes = [_UNPROVEN.format(address) for address in unproven]
     return CheckResult(
         id=f"{mapping.name}::{case.name}",
         mapping=mapping.name,
@@ -307,6 +315,7 @@ async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResul
         mcp=mcp,
         findings=findings,
         notes=notes,
+        unproven=bool(unproven),
         duration_ms=elapsed_ms(started),
     )
 

@@ -35,6 +35,8 @@ SECURITY_DIMENSIONS = {
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 _YAML_TOKEN = re.compile(r"('(?:<[a-z -]+>|[^\w\s]|\\t)')")
 _PLACEHOLDER = re.compile(r"\{([^{}]+)\}")
+# Names that do not say which kind of record they identify.
+_GENERIC_NAMES = {"id", "uuid", "key", "name", "slug"}
 
 
 def _http_url(value: str) -> str:
@@ -247,6 +249,12 @@ class RestEndpoint(StrictModel):
         values = {name: value for _, part, name, value in self.place(args) if part == "path"}
         return _PLACEHOLDER.sub(lambda name: quote(as_text(values[name[1]]), safe=""), self.path)
 
+    def record(self, args: dict[str, Any]) -> str | None:
+        """The address of the record that a request is about: up to the last parameter."""
+        cut = self.model_copy(update={"path": self.path[: self.path.rfind("}") + 1]})
+        given = {self.arg_names.get(arg, arg) for arg in args}
+        return cut.fill_path(args) if cut.path and given.issuperset(cut.path_params) else None
+
     @property
     def has_body(self) -> bool:
         return self.method in ("POST", "PUT", "PATCH")
@@ -419,6 +427,42 @@ class ParityConfig(StrictModel):
 
     def normalize_for(self, mapping: Mapping) -> Normalize:
         return self.normalize.merged_with(mapping.normalize)
+
+    def unproven_records(self, mapping: Mapping, case: Case) -> list[str]:
+        """The records that a case expects to be hidden, but that no other case shows to exist.
+
+        A record that was never created is hidden from everybody, whatever the application does.
+        """
+        hidden = Outcome.NOT_FOUND in case.expect.outcome
+        if case.dimension not in SECURITY_DIMENSIONS or not hidden:
+            return []
+        records = {mapping.rest.record(args): args for args in (case.for_rest, case.for_mcp)}
+        return [
+            address
+            for address, args in records.items()
+            if address and not self._is_proven(address, mapping, args)
+        ]
+
+    def _is_proven(self, address: str, mapping: Mapping, args: dict[str, Any]) -> bool:
+        """Whether a case that must succeed is about this record, or names it in its body."""
+        last = mapping.rest.path_params[-1]
+        named = {
+            (key, as_text(value))
+            for arg, _, name, value in mapping.rest.place(args)
+            if name == last
+            for key in {arg, name} - _GENERIC_NAMES
+        }
+        for other in self.mappings:
+            for case in other.cases:
+                if case.expect.outcome != [Outcome.SUCCESS]:
+                    continue
+                for seen in (other.rest.record(case.for_rest), other.rest.record(case.for_mcp)):
+                    if seen and f"{seen}/".startswith(f"{address}/"):
+                        return True
+                body = case.expect.body if isinstance(case.expect.body, dict) else {}
+                if named & {(key, as_text(value)) for key, value in body.items()}:
+                    return True
+        return False
 
 
 def _expand(value: Any, environ: MappingABC[str, str]) -> Any:

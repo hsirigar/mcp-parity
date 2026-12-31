@@ -96,6 +96,9 @@ class CheckResult(BaseModel):
     recorded: Observation | None = None
     findings: list[Finding] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    # Whether it passed although nothing shows that the record it is about exists. Its note is
+    # always displayed, because the result may mean nothing.
+    unproven: bool = Field(default=False, exclude=True, repr=False)
     duration_ms: float = 0
 
 
