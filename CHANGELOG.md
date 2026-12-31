@@ -27,6 +27,12 @@ so when it does.
   tools that the server declares as not read-only. It also concerns tools that the server shows neither to the
   `discovery_identity` nor to a caller in the selected cases, because nobody can tell what they do.
 
+**Fixed**
+
+- `check --replay` keeps the results of `check` if the tools cannot be listed for the replay. It ended with exit code
+  3 and without a report, even if `check` had found failures. The replayed calls are now listed as checks that could
+  not run. `replay` alone does the same, so it also writes the reports that were asked for.
+
 ## 0.2.0 (2026-12-29)
 
 **Added**

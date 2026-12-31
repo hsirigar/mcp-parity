@@ -185,7 +185,13 @@ async def replay(
     """Repeat recorded calls and report changes in schemas, outcomes, and results."""
     validate_recording(session.config, recording)
     mappings = {mapping.name: mapping for mapping in session.config.mappings}
-    tools = await session.list_tools(refresh=True)
+    tools: dict[str, Tool] = {}
+    no_list: TargetError | None = None
+    try:
+        tools = await session.list_tools(refresh=True)
+    except TargetError as exc:
+        # The report can already have other results, which must not be lost.
+        no_list = exc
     results: list[CheckResult] = []
     blocked: dict[str, Finding] = {}
     for mapping in mappings.values():
@@ -193,7 +199,9 @@ async def replay(
         if not mapping.read_only or name not in recording.tools:
             continue
         new = tools.get(name)
-        if new is None:
+        if no_list:
+            blocked[name] = Finding(code="transport", message=f"Cannot replay '{name}': {no_list}")
+        elif new is None:
             blocked[name] = Finding(
                 code="tool_removed", message=f"Cannot replay '{name}' because it no longer exists."
             )
@@ -281,7 +289,7 @@ def _blocked_result(
         name=name,
         kind=Kind.REPLAY,
         dimension=Dimension.REGRESSION,
-        status=Status.FAILED,
+        status=Status.ERROR if problem.code == "transport" else Status.FAILED,
         tool=mapping.mcp.tool,
         identity=call.identity if call else None,
         args=call.args if call else {},

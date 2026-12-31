@@ -183,6 +183,29 @@ def test_reports_name_the_cases_that_are_not_recorded(fixed_url, tmp_path):
     assert (useless.returncode, "--replay" in useless.stderr) == (2, True)
 
 
+def test_a_replay_that_cannot_start_keeps_the_other_results(fixed_url, tmp_path):
+    path, report = tmp_path / "parity.yaml", tmp_path / "report.json"
+    contract = CONTRACT.read_text().replace("discovery_identity: acme_admin", "")
+    contract = contract.replace("read_only: true", "read_only: true\n    check_schema: false")
+    recording = str(load_config(CONTRACT).recording)
+    path.write_text(contract.replace("recordings/demo-orders.json", recording))
+    target = ("--config", path, "--base-url", fixed_url, "--json", report)
+
+    def outcome(*args):
+        report.unlink(missing_ok=True)
+        result = run(*args, *target)
+        summary = json.loads(report.read_text())["summary"]
+        return result.returncode, summary["passed"], summary["failed"], summary["errors"]
+
+    assert outcome("replay") == (3, 0, 0, 34)
+    assert outcome("check", "--replay") == (3, 30, 0, 34)
+    path.write_text(path.read_text().replace("total_cents: 7499", "total_cents: 1"))
+    assert outcome("check", "--replay") == (1, 29, 1, 34)
+    # The same if --only selects nothing that could be replayed.
+    path.write_text(path.read_text().replace("check_schema: false", "check_schema: true"))
+    assert outcome("check", "--replay", "--only", "matches OpenAPI") == (3, 0, 0, 4)
+
+
 def test_record_then_replay(fixed_url, regressed_url, tmp_path):
     path = tmp_path / "recording.json"
     recorded = run("record", "--config", CONTRACT, "--base-url", fixed_url, "--output", path)
