@@ -15,6 +15,9 @@ so when it does.
 
 **Changed**
 
+- **Stricter:** a `404` from an endpoint that the OpenAPI document does not describe no longer counts as
+  `not_found`, unless another case of the mapping must succeed. With `check_schema: false`, a misspelled
+  `rest.path` passed every case that expected `not_found`. Nothing changes if there is no OpenAPI document.
 - `check` refuses to run cases that can change data if the target is not on this computer, and ends with exit
   code 2 before it sends any case. Use `--allow-writes` if that is intended, for example for `http://app:8000`
   in CI. This concerns mappings with a method other than GET, unless they are marked `read_only: true`, and

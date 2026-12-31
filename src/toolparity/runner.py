@@ -55,6 +55,11 @@ _UNKNOWN_TOOL = (
     "callers who may not use a tool: then add an entry to 'error_patterns' that maps the message "
     "to 'forbidden', for example. It applies only to tools that the 'discovery_identity' can see."
 )
+_UNKNOWN_ENDPOINT = (
+    "The OpenAPI document does not describe this endpoint, so the address itself can be wrong. "
+    "Check 'rest.path' and the base URL. If they are correct, add a case that must succeed to this "
+    "mapping."
+)
 _OPEN_MCP = (
     "Protecting a REST endpoint does not protect the MCP tool next to it. Authenticate MCP "
     "requests too, and enforce roles and tenants in code that both interfaces share."
@@ -169,7 +174,22 @@ class Session:
         headers = self.config.identity(case.identity).for_rest()
         body_required = await self._needs_empty_body(mapping, case)
         reply = await self.rest.call(mapping.rest, case.for_rest, headers, body_required)
-        return observe_rest(reply, mapping.rest)
+        seen = observe_rest(reply, mapping.rest)
+        if seen.outcome is Outcome.NOT_FOUND and not await self._has_endpoint(mapping):
+            # A misspelled address must never count as a correct rejection.
+            seen.outcome, seen.unknown_endpoint = Outcome.UNCLASSIFIED_ERROR, True
+        return seen
+
+    async def _has_endpoint(self, mapping: Mapping) -> bool:
+        """Whether a 404 can be about a record. Without an OpenAPI document nobody can tell."""
+        if any(case.expect.outcome == [Outcome.SUCCESS] for case in mapping.cases):
+            return True  # With a wrong address, that case fails.
+        try:
+            openapi = await self.openapi()
+        except TargetError:
+            return True
+        found = find_operation(openapi, mapping.rest) or fitting_path(openapi, mapping.rest)
+        return found is not None
 
     async def _needs_empty_body(self, mapping: Mapping, case: Case) -> bool:
         """Whether a case without body fields must send `{}`. Only OpenAPI can tell."""
@@ -432,6 +452,8 @@ def _hint(name: str, seen: Observation, case: Case) -> str | None:
             return _MASKED
         if seen.outcome is Outcome.UNCLASSIFIED_ERROR:
             return _UNKNOWN_TOOL if seen.unknown_tool else _UNCLASSIFIED
+    elif seen.unknown_endpoint:
+        return _UNKNOWN_ENDPOINT
     return None if "outcome" in case.expect.model_fields_set else _ASSUMED
 
 

@@ -210,10 +210,10 @@ mappings:
     mcp: {tool: bad_output}
     cases: [{name: tool bug, expect: {outcome: server_error}}]
   - name: custom_error
-    rest: {path: /missing}
+    rest: {path: "/tasks/{task_id}"}
     mcp: {tool: custom_error}
     check_schema: false
-    cases: [{name: custom, expect: {outcome: not_found}}]
+    cases: [{name: custom, rest_args: {task_id: 2}, expect: {outcome: not_found}}]
   - name: delete
     rest: {method: DELETE, path: "/items/{item_id}"}
     mcp: {tool: delete_item}
@@ -696,3 +696,23 @@ def test_the_demo_contract_shows_that_every_hidden_record_exists():
     for mapping in config.mappings:
         for case in mapping.cases:
             assert config.unproven_records(mapping, case) == []
+
+
+def test_a_misspelled_address_never_counts_as_not_found(fixed_url, tmp_path):
+    def answer(contract):
+        path = tmp_path / "parity.yaml"
+        path.write_text(contract.replace("    cases:", "    check_schema: false\n    cases:"))
+        config = load_config(path, base_url=fixed_url, environ={})
+        return asyncio.run(run_checks(Session(config, ("::hidden",))))[0]
+
+    assert answer(HIDDEN_RECORD).status is Status.PASSED
+    typo = HIDDEN_RECORD.replace("/orders/{order_id}/status", "/ordrs/{order_id}/status")
+    wrong = answer(typo)
+    assert (wrong.status, wrong.rest.http_status) == (Status.FAILED, 404)
+    assert wrong.rest.outcome is Outcome.UNCLASSIFIED_ERROR
+    assert "Check 'rest.path'" in wrong.findings[0].hint
+    # Nobody can tell without a document. A case that must succeed would fail with a wrong address.
+    unknown = typo.replace('placeholder"', 'placeholder", openapi_url: /there-is-none')
+    assert answer(unknown).status is Status.PASSED
+    owner = "    cases:\n      - {name: owner, as: gil, args: {order_id: 2001}}\n"
+    assert answer(typo.replace("    cases:\n", owner, 1)).status is Status.PASSED

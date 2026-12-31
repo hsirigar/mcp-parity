@@ -275,7 +275,8 @@ def test_a_new_order_is_hidden_from_others(order):
 Both answers become an *outcome* (`success`, `unauthenticated`, `forbidden`, `not_found`,
 `invalid_input`, `conflict`, `rate_limited`, `server_error`, or `unclassified_error`) plus data.
 
-- **REST** outcomes come from the HTTP status.
+- **REST** outcomes come from the HTTP status. A `404` does not count as `not_found` if the address itself seems
+  to be wrong: the OpenAPI document does not describe it, and no case of the mapping must succeed.
 - **MCP** tool errors are plain text, so outcomes come from patterns. Argument errors of the common SDKs
   and messages such as `not_found: ...` or `forbidden: ...` are recognised. Add others to
   `error_patterns`. The same applies if a server rejects a call with a protocol error (JSON-RPC).
