@@ -1,9 +1,12 @@
 """An app unrelated to the demo, with habits the toolkit must cope with."""
 
+import asyncio
 import time
+from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
 from fastapi import Body, FastAPI, Header, HTTPException
+from fastapi.responses import StreamingResponse
 from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import Middleware
@@ -82,6 +85,17 @@ def slow() -> int:
 def slow_tool() -> int:
     time.sleep(3)
     return 1
+
+
+@app.get("/endless")
+async def endless() -> StreamingResponse:
+    async def parts() -> AsyncIterator[bytes]:
+        yield b"{"
+        while True:
+            await asyncio.sleep(0.1)
+            yield b" "
+
+    return StreamingResponse(parts(), media_type="application/json")
 
 
 @app.get("/echo")

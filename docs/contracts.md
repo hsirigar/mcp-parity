@@ -15,7 +15,7 @@ mapping, tool schema and identity. Only a live run can verify the server's curre
 | `version`, `name` | Required. Use version 1 and a display name for reports. |
 | `target.base_url` | Required absolute HTTP or HTTPS URL of the REST service. |
 | `target.mcp_url`, `target.openapi_url` | Absolute URLs or paths appended to the base URL. Defaults are `/mcp` and `/openapi.json`. |
-| `timeout_seconds` | Positive request timeout, default 10. |
+| `timeout_seconds` | Positive limit for each complete answer in seconds, default 10. A REST or MCP call that takes longer counts as not answered. |
 | `identities` | Named callers. Each can specify `bearer_token`, `headers`, `rest_headers`, `mcp_headers` and `public_headers`. |
 | `discovery_identity` | Caller for OpenAPI and MCP discovery. Defaults to `anonymous`. Cross-origin OpenAPI requests omit identity headers. |
 | `error_patterns` | Ordered regular expressions and error outcomes for MCP tool errors, and for protocol errors with which a server rejects a call. Custom rules precede built-in rules. They also apply if a server hides a tool from a caller by saying that it does not exist, provided that `discovery_identity` can see the tool. |

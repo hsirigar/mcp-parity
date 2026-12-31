@@ -8,11 +8,20 @@ from mcp_types import Tool, ToolAnnotations
 from rich.console import Console
 
 from tests.conftest import CONTRACT
-from toolparity.config import Case, Expectation, Normalize, ParityConfig, is_local, load_config
+from toolparity.config import (
+    Case,
+    Expectation,
+    Normalize,
+    ParityConfig,
+    RestEndpoint,
+    is_local,
+    load_config,
+)
 from toolparity.errors import ConfigError, TargetError
 from toolparity.models import Observation, Outcome, Status
 from toolparity.reporting import terminal
 from toolparity.reporting.html import render
+from toolparity.rest_client import RestClient, RestReply
 from toolparity.runner import Session, judge, run_checks, run_ordered
 
 
@@ -260,6 +269,19 @@ def test_timeouts_are_reported_for_both_interfaces(extra):
     result = extra["slow::times out"]
     assert result.status is Status.ERROR
     assert ["within 1s" in finding.message for finding in result.findings] == [True, True]
+
+
+def test_an_answer_that_never_ends_is_no_answer(extra_url):
+    client = RestClient(extra_url, 0.5)
+
+    async def exercise():
+        async with asyncio.timeout(10):  # Without a limit, this test would never end either.
+            reply = await client.call(RestEndpoint(path="/endless"), {}, {})
+            with pytest.raises(TargetError, match=r"no answer within 0\.5s"):
+                await client.fetch_openapi(f"{extra_url}/endless", {})
+            return reply
+
+    assert asyncio.run(exercise()) == RestReply(None, error="no answer within 0.5s")
 
 
 def test_two_crashes_are_not_agreement(extra):
