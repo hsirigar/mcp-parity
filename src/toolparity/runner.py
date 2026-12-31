@@ -4,6 +4,7 @@ import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from itertools import groupby
 from typing import Any, TypeVar
@@ -21,7 +22,7 @@ from toolparity.config import (
     RestEndpoint,
     is_local,
 )
-from toolparity.errors import ConfigError, TargetError
+from toolparity.errors import ConfigError, RefusedError, TargetError
 from toolparity.mcp_client import McpClient, unsafe_reason
 from toolparity.models import (
     CheckResult,
@@ -77,10 +78,20 @@ _UNPROVEN = (
     "in which someone who may see it must succeed."
 )
 _SECURITY = {Dimension.AUTHENTICATION, Dimension.AUTHORIZATION, Dimension.TENANT_ISOLATION}
-_MOST_WRITES = 10
+_MOST_CALLS = 10
 SCHEMA_CHECK = "tool schema matches OpenAPI"
 T = TypeVar("T")
 R = TypeVar("R")
+
+
+@dataclass(frozen=True)
+class Planned:
+    """A call that is about to be made."""
+
+    mapping: Mapping
+    name: str
+    # Who calls the tool, or None if only the REST endpoint is called.
+    tool_caller: str | None
 
 
 class Session:
@@ -110,46 +121,88 @@ class Session:
         self.redactor = Redactor(config)
         self._openapi: dict[str, Any] | TargetError | None = None
         self._tools: dict[str, Tool] | None = None
+        # Tools that any caller was shown. See `_find_tools`.
+        self._found: dict[str, Tool] = {}
 
     def wants(self, check_id: str) -> bool:
         """Whether a check was selected with --only. Without it every check is."""
         return not self._only or any(text in check_id.casefold() for text in self._only)
 
-    async def require_permission(self, calls: list[tuple[Mapping, str]]) -> None:
-        """Refuse calls that can change data, given with their names, unless that is allowed."""
+    async def require_permission(self, calls: list[Planned]) -> None:
+        """Refuse calls that can change data, or for which nobody can tell, unless allowed."""
         if not self._protected or not calls:
             return
         tools: dict[str, Tool] = {}
-        with suppress(TargetError):  # The calls themselves will report the problem.
-            tools = await self.list_tools()
+        no_answer: TargetError | None = None
+        try:
+            tools = await self._find_tools(calls)
+        except TargetError as exc:
+            no_answer = exc
 
-        def can_write(mapping: Mapping) -> bool:
-            tool = tools.get(mapping.mcp.tool)
-            if tool is not None and unsafe_reason(tool):
-                return True
-            return mapping.rest.method != "GET" and not mapping.read_only
-
-        if writes := [name for mapping, name in calls if can_write(mapping)]:
-            shown = "".join(f"\n  {name}" for name in writes[:_MOST_WRITES])
-            if len(writes) > _MOST_WRITES:
-                shown += f"\n  and {len(writes) - _MOST_WRITES} more"
+        writes: list[str] = []
+        unclear: list[str] = []
+        for call in calls:
+            tool = tools.get(call.mapping.mcp.tool)
+            if call.mapping.rest.method != "GET" and not call.mapping.read_only:
+                writes.append(call.name)
+            elif call.tool_caller is None:
+                continue
+            elif tool is None:
+                unclear.append(f"{call.name} (tool '{call.mapping.mcp.tool}')")
+            elif unsafe_reason(tool):
+                writes.append(call.name)
+        if no_answer and not writes:
+            raise no_answer
+        problems = []
+        if writes:
+            problems.append(f"These can change data there:{_listed(writes)}")
+        if unclear and not no_answer:
+            problems.append(
+                "No caller can see the tools of these, so nobody can tell whether they change data "
+                f"there:{_listed(unclear)}\nCheck the names of the tools, and set "
+                "'discovery_identity' to an identity that may list them."
+            )
+        if problems:
             raise ConfigError(
-                f"{self._protected[0]} is not on this computer, and these can change data there:"
-                f"{shown}\nNone of them was sent. If changing data there is intended, use "
-                "--allow-writes (allow_writes=True in Python). If a POST changes nothing, mark its "
-                "mapping 'read_only: true'."
+                f"{self._protected[0]} is not on this computer. "
+                + "\n".join(problems)
+                + "\nNothing was sent. If changing data there is intended, use --allow-writes "
+                "(allow_writes=True in Python). If a POST changes nothing, mark its mapping "
+                "'read_only: true'."
             )
 
+    async def _find_tools(self, calls: list[Planned]) -> dict[str, Tool]:
+        """What the server declares about the tools of these calls.
+
+        Some servers show a tool only to those who may use it. If the discovery identity does not
+        see one, the callers themselves are asked.
+        """
+        wanted = {call.mapping.mcp.tool for call in calls if call.tool_caller is not None}
+        discovery = self.config.discovery_identity
+        callers = [call.tool_caller for call in calls if call.tool_caller is not None]
+        for identity in dict.fromkeys([discovery, *callers]):
+            if self._found.keys() >= wanted:
+                break
+            with suppress(RefusedError):
+                found = (
+                    await self.list_tools()
+                    if identity == discovery
+                    else await self._list_tools_as(identity)
+                )
+                self._found = found | self._found
+        return self._found
+
     async def list_tools(self, *, refresh: bool = False) -> dict[str, Tool]:
-        if self._tools is not None and not refresh:
-            return self._tools
-        identity = self.config.identity(self.config.discovery_identity)
+        if self._tools is None or refresh:
+            self._tools = await self._list_tools_as(self.config.discovery_identity)
+        return self._tools
+
+    async def _list_tools_as(self, identity: str) -> dict[str, Tool]:
         try:
-            self._tools = await self.mcp.list_tools(identity.for_mcp())
-            return self._tools
+            return await self.mcp.list_tools(self.config.identity(identity).for_mcp())
         except TargetError as exc:
             # This message can reach the terminal without passing through a report.
-            raise TargetError(self.redactor.scrub(str(exc))) from None
+            raise type(exc)(self.redactor.scrub(str(exc))) from None
 
     async def openapi(self) -> dict[str, Any]:
         """The OpenAPI document. It is requested only once, also if that fails."""
@@ -240,6 +293,12 @@ class Session:
         )
 
 
+def _listed(names: list[str]) -> str:
+    shown = "".join(f"\n  {name}" for name in names[:_MOST_CALLS])
+    more = len(names) - _MOST_CALLS
+    return f"{shown}\n  and {more} more" if more > 0 else shown
+
+
 def elapsed_ms(started: float) -> float:
     return round((time.perf_counter() - started) * 1000, 1)
 
@@ -268,9 +327,12 @@ async def run_checks(session: Session) -> list[CheckResult]:
         for case in mapping.cases
         if session.wants(f"{mapping.name}::{case.name}")
     ]
-    await session.require_permission(
-        [(mapping, f"{mapping.name}::{case.name}") for mapping, case in cases]
-    )
+    planned = [Planned(m, f"{m.name}::{case.name}", case.identity) for m, case in cases]
+    try:
+        await session.require_permission(planned)
+    except TargetError as exc:
+        # Without an answer nobody can tell which tools change data.
+        return await check_schemas(session) + [_unsent(m, case, exc) for m, case in cases]
     results = await check_schemas(session)
     tools: dict[str, Tool] = {}
     if session.concurrency > 1 and any(m.read_only and m.rest.method == "GET" for m, _ in cases):
@@ -337,6 +399,22 @@ async def run_case(session: Session, mapping: Mapping, case: Case) -> CheckResul
         notes=notes,
         unproven=bool(unproven),
         duration_ms=elapsed_ms(started),
+    )
+
+
+def _unsent(mapping: Mapping, case: Case, reason: TargetError) -> CheckResult:
+    return CheckResult(
+        id=f"{mapping.name}::{case.name}",
+        mapping=mapping.name,
+        name=case.name,
+        kind=Kind.CONTRACT,
+        dimension=case.dimension,
+        status=Status.ERROR,
+        tool=mapping.mcp.tool,
+        endpoint=str(mapping.rest),
+        identity=case.identity,
+        args=case.for_mcp,
+        findings=[Finding(code="transport", message=f"The case was not sent: {reason}")],
     )
 
 

@@ -3,6 +3,7 @@
 import asyncio
 import io
 
+import httpx2
 import pytest
 from mcp_types import Tool, ToolAnnotations
 from rich.console import Console
@@ -18,6 +19,7 @@ from toolparity.config import (
     load_config,
 )
 from toolparity.errors import ConfigError, TargetError
+from toolparity.mcp_client import McpClient
 from toolparity.models import Observation, Outcome, Status
 from toolparity.reporting import terminal
 from toolparity.reporting.html import render
@@ -738,3 +740,61 @@ def test_a_misspelled_address_never_counts_as_not_found(fixed_url, tmp_path):
     assert answer(unknown).status is Status.PASSED
     owner = "    cases:\n      - {name: owner, as: gil, args: {order_id: 2001}}\n"
     assert answer(typo.replace("    cases:\n", owner, 1)).status is Status.PASSED
+
+
+@pytest.fixture
+def elsewhere(monkeypatch):
+    """The servers of the tests seem to be on another computer."""
+    monkeypatch.setattr("toolparity.runner.is_local", lambda address: False)
+
+
+def hidden_tool(url, *callers, tool="purge", **settings):
+    identities = {
+        "user": {"bearer_token": "user-secret-token"},
+        "guest": {"bearer_token": "guest-1"},
+    }
+    cases = [{"name": f"as {caller}", "as": caller} for caller in callers]
+    mapping = {"name": "m", "rest": {"path": "/profile"}, "mcp": {"tool": tool}, "cases": cases}
+    target = {"base_url": url, "mcp_url": "/assistant"}
+    config = {"version": 1, "name": "t", "target": target, "identities": identities, **settings}
+    return ParityConfig.model_validate(config | {"mappings": [mapping | {"check_schema": False}]})
+
+
+def test_a_tool_that_the_discovery_identity_cannot_see_needs_permission(extra_url, elsewhere):
+    # The user can see what the server declares. The guest cannot, so nobody knows.
+    for callers, reason in (
+        (("user",), "These can change data there:\n  m::as user"),
+        (("guest", "user"), "These can change data there:\n  m::as guest\n  m::as user"),
+        (("guest",), r"whether they change data there:\n  m::as guest \(tool 'purge'\)"),
+    ):
+        with pytest.raises(ConfigError, match=reason) as refused:
+            asyncio.run(run_checks(Session(hidden_tool(extra_url, *callers))))
+        assert "Nothing was sent" in str(refused.value)
+    assert httpx2.get(f"{extra_url}/healthz").json() == {"writes": []}
+    # A tool without such a declaration is still allowed.
+    [result] = asyncio.run(run_checks(Session(hidden_tool(extra_url, "guest", tool="profile"))))
+    assert result.status is Status.PASSED
+
+
+def test_a_caller_can_say_what_the_discovery_identity_may_not_list(fixed_url, elsewhere):
+    config = load_config(CONTRACT, base_url=fixed_url, environ={})
+    config.discovery_identity = "anonymous"
+    for mapping in config.mappings:
+        mapping.check_schema = False
+    results = asyncio.run(run_checks(Session(config)))
+    assert {result.status for result in results} == {Status.PASSED}
+    with pytest.raises(ConfigError, match="set 'discovery_identity'"):
+        asyncio.run(run_checks(Session(config, ("get_order::anonymous",))))
+
+
+def test_nothing_is_sent_if_the_tool_list_does_not_answer(extra_url, elsewhere):
+    session = Session(hidden_tool(extra_url, "user", timeout_seconds=1))
+    session.mcp = McpClient("http://127.0.0.1:1/mcp", 1)
+    results = asyncio.run(run_checks(session))
+    assert [(result.status, result.rest, result.mcp) for result in results] == [
+        (Status.ERROR, None, None)
+    ]
+    assert results[0].findings[0].message.startswith("The case was not sent: cannot list MCP tools")
+    report = session.report("check", 0, results)
+    assert report.exit_code == 3
+    assert "The case was not sent" in render(report)

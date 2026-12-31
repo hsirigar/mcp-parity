@@ -24,7 +24,8 @@ so when it does.
 - `check` refuses to run cases that can change data if the target is not on this computer, and ends with exit
   code 2 before it sends any case. Use `--allow-writes` if that is intended, for example for `http://app:8000`
   in CI. This concerns mappings with a method other than GET, unless they are marked `read_only: true`, and
-  tools that the server declares as not read-only.
+  tools that the server declares as not read-only. It also concerns tools that the server shows neither to the
+  `discovery_identity` nor to a caller in the selected cases, because nobody can tell what they do.
 
 ## 0.2.0 (2026-12-29)
 

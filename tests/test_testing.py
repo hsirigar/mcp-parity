@@ -136,6 +136,17 @@ def test_writes_elsewhere_need_permission():
         elsewhere(allow_writes=True).rest("create", {"text": "x"})
 
 
+def test_only_a_call_of_a_tool_depends_on_what_the_server_declares(extra_url, monkeypatch):
+    monkeypatch.setattr("toolparity.runner.is_local", lambda address: False)
+    reads = {"rest": {"path": "/profile"}, "mcp": {"tool": "write"}}
+    contract = {**NOTES, "mappings": [{"name": "profile", **reads}]}
+    parity = Parity(contract, base_url=extra_url, environ=TOKEN)
+    assert parity.rest("profile") == {"id": 1}
+    for call in (parity.mcp, parity.check):
+        with pytest.raises(ConfigError, match="can change data"):
+            call("profile")
+
+
 def test_a_project_can_use_it_with_pytest(broken_url, tmp_path):
     (tmp_path / "test_orders.py").write_text(f"""
 import pytest

@@ -167,6 +167,11 @@ class HidesTools(Middleware):
             raise NotFoundError("Unknown tool: 'audit'")
         return await call_next(context)
 
+    async def on_list_tools(self, context: Any, call_next: Any) -> Any:
+        caller = get_http_headers(include={"authorization"}).get("authorization")
+        tools = await call_next(context)
+        return [t for t in tools if t.name != "purge" or caller == "Bearer user-secret-token"]
+
 
 mcp.add_middleware(HidesTools())
 
@@ -218,6 +223,13 @@ def profile_tool() -> ToolResult:
 def write() -> str:
     writes.append("x")
     return "written"
+
+
+@mcp.tool(name="purge", annotations={"readOnlyHint": False, "destructiveHint": True})
+def purge() -> str:
+    # Listed only for the user, but it runs for everybody.
+    writes.append("purged")
+    return "purged"
 
 
 notes: dict[int, str] = {}

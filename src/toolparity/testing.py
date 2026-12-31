@@ -22,7 +22,14 @@ from toolparity.config import ANONYMOUS, Case, ParityConfig, load_config, valida
 from toolparity.errors import ConfigError, TargetError
 from toolparity.models import CheckResult, Finding, Kind, Observation, Outcome, Status
 from toolparity.reporting.terminal import explain
-from toolparity.runner import SCHEMA_CHECK, Session, check_schemas, judge_interface, run_case
+from toolparity.runner import (
+    SCHEMA_CHECK,
+    Planned,
+    Session,
+    check_schemas,
+    judge_interface,
+    run_case,
+)
 
 __all__ = ["Answers", "Parity"]
 T = TypeVar("T")
@@ -140,7 +147,8 @@ class Parity:
         raise ConfigError(f"the contract has no check '{check_id}'")
 
     async def _permitted(self, mapping: contract_format.Mapping, case: Case) -> CheckResult:
-        await self._session.require_permission([(mapping, f"{mapping.name}::{case.name}")])
+        planned = Planned(mapping, f"{mapping.name}::{case.name}", case.identity)
+        await self._session.require_permission([planned])
         return await run_case(self._session, mapping, case)
 
     def _one(
@@ -161,7 +169,10 @@ class Parity:
                 raise ConfigError(f"{mapping}: {exc}") from None
 
         async def call() -> Observation:
-            await session.require_permission([(found, f"{found.name} ({interface})")])
+            caller = case.identity if interface == "MCP" else None
+            await session.require_permission(
+                [Planned(found, f"{found.name} ({interface})", caller)]
+            )
             if interface == "REST":
                 return await session.observe_rest(found, case)
             return await session.observe_mcp(found, case.identity, case.for_mcp)
