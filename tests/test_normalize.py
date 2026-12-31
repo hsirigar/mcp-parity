@@ -353,3 +353,32 @@ def test_body_arg_sends_explicit_json_null():
         (b"null", "application/merge-patch+json"),
         (b"false", "application/json"),
     ]
+
+
+def nested(levels):
+    return "[" * levels + "]" * levels
+
+
+def test_an_answer_that_is_nested_too_deeply_is_never_a_success():
+    def rest(text, status=200):
+        return observe_rest(RestReply(status, text), ENDPOINT)
+
+    def mcp(text, structured=None, is_error=False):
+        content = [TextContent(type="text", text=text)]
+        result = CallToolResult(content=content, structured_content=structured, is_error=is_error)
+        return observe_mcp(McpReply(result=result), TOOL, [], {})
+
+    for seen in (rest(nested(100)), mcp(nested(100)), mcp("x", {"a": json.loads(nested(99))})):
+        assert seen.outcome is Outcome.SUCCESS
+    for levels in (101, 100_000):
+        for seen in (rest(nested(levels)), mcp(nested(levels))):
+            assert (seen.outcome, seen.data) == (Outcome.UNCLASSIFIED_ERROR, None)
+            assert "more than 100 levels" in seen.message
+    deep = {"a": json.loads(nested(200))}
+    assert mcp("secret", deep).outcome is Outcome.UNCLASSIFIED_ERROR
+    # An error keeps its meaning, and the text can still be searched.
+    assert rest(nested(101), 403).outcome is Outcome.FORBIDDEN
+    assert mcp("not_found: x", deep, is_error=True).outcome is Outcome.NOT_FOUND
+    assert "secret" in mcp("secret", deep).raw
+    # A text that contains such JSON is an ordinary text.
+    assert rest(json.dumps({"text": nested(101)})).outcome is Outcome.SUCCESS

@@ -4,7 +4,7 @@ import pytest
 import yaml
 
 from tests.conftest import CONTRACT
-from toolparity.config import Identity, load_config
+from toolparity.config import Case, Identity, load_config
 from toolparity.errors import ConfigError
 from toolparity.rest_client import build_request
 
@@ -289,3 +289,29 @@ def test_two_arguments_cannot_have_the_same_rest_name(tmp_path, rest, args, clas
         path, query, body = build_request(loaded.rest, loaded.cases[0].for_rest)
         sent = [*query.values(), *(body or {}).values()]
         assert sorted(sent) == sorted(value for value in args.values() if value is not None)
+
+
+@pytest.mark.parametrize(
+    "identity",
+    [
+        "{bearer_token: tökén-1234}",
+        "{headers: {X-Key: tökén-1234}}",
+        "{mcp_headers: {X-Käy: abc}}",
+    ],
+)
+def test_a_header_that_cannot_be_sent_is_refused_without_showing_it(tmp_path, identity):
+    path = tmp_path / "parity.yaml"
+    path.write_text(
+        "version: 1\nname: t\ntarget: {base_url: http://a}\nmappings: "
+        "[{name: m, rest: {path: /}, mcp: {tool: t}}]\n"
+        f"identities: {{a: {identity}}}\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="HTTP cannot send in a header") as refused:
+        load_config(path)
+    assert "1234" not in str(refused.value) and "X-K" not in str(refused.value)
+
+
+def test_an_argument_that_cannot_be_sent_is_refused():
+    with pytest.raises(ValueError, match="arguments must be JSON values"):
+        Case.model_validate({"name": "c", "args": {"text": "\ud800"}})

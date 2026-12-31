@@ -246,6 +246,40 @@ def test_a_recording_is_not_replaced_by_one_that_lacks_calls(fixed_url, tmp_path
     assert (result.returncode, calls) == (0, 19)
 
 
+def test_an_odd_value_does_not_cost_the_whole_report(extra_url, tmp_path):
+    path, recording = tmp_path / "parity.yaml", tmp_path / "recording.json"
+    path.write_text("""
+version: 1
+name: Odd values
+target: {base_url: "http://placeholder", mcp_url: /assistant}
+mappings:
+  - name: odd
+    rest: {path: "/odd/{kind}"}
+    mcp: {tool: odd}
+    read_only: true
+    check_schema: false
+    cases:
+      - {name: half of a pair, args: {kind: half}}
+      - {name: wrong, args: {kind: half}, expect: {body: {name: good}}}
+      - {name: deep, args: {kind: deep}}
+""")
+    files = [tmp_path / name for name in ("report.json", "report.html", "report.xml")]
+    options = zip(("--json", "--html", "--junit"), files, strict=True)
+    target = ("--config", path, "--base-url", extra_url)
+    result = run("check", "--verbose", *target, *(item for option in options for item in option))
+    assert result.returncode == 1, result.stderr
+    statuses = [item["status"] for item in json.loads(files[0].read_text())["results"]]
+    assert statuses == ["passed", "failed", "failed"]
+    for text in (result.stdout, *(file.read_text(encoding="utf-8") for file in files[:2])):
+        assert "ud800 text" in text
+        assert "more than 100 levels" in " ".join(text.replace("│", "").split())
+    assert ET.parse(files[2]).getroot()[0].get("tests") == "3"
+    # The recorded text stands for the same value when it is replayed.
+    assert run("record", *target, "--output", recording).returncode == 0
+    replayed = run("replay", *target, "--recording", recording)
+    assert "3 passed, 0 failed, 1 skipped" in replayed.stdout, replayed.stderr
+
+
 def test_invalid_configuration_exits_with_2(tmp_path):
     path = tmp_path / "parity.yaml"
     path.write_text("version: 1")

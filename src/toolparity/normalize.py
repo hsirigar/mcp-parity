@@ -54,6 +54,9 @@ _INVALID_PARAMS, _INTERNAL_ERROR = -32602, -32603
 # Not JSON, not a request, and no such method. These are about the protocol, not about the tool.
 _PROTOCOL_ERRORS = {-32700, -32600, -32601}
 _MISSING = object()
+# Answers with more levels than this cannot be compared or written to a report. Real ones have few.
+_MAX_DEPTH = 100
+_TOO_DEEP = object()
 
 
 def outcome_from_status(status: int) -> Outcome:
@@ -129,10 +132,39 @@ def _success(data: Any, result_path: str | None, status: int | None, raw: str) -
 
 
 def _parse(text: str) -> Any:
+    """The JSON value of a text, the text itself, or `_TOO_DEEP`."""
     try:
-        return json.loads(text)
+        value = json.loads(text)
     except ValueError:
         return text or None
+    except RecursionError:
+        return _TOO_DEEP
+    return _TOO_DEEP if _is_too_deep(value) else value
+
+
+def _is_too_deep(value: Any) -> bool:
+    level = [value] if isinstance(value, dict | list) else []
+    for _ in range(_MAX_DEPTH):
+        level = [
+            child
+            for item in level
+            for child in (item.values() if isinstance(item, dict) else item)
+            if isinstance(child, dict | list)
+        ]
+        if not level:
+            return False
+    return True
+
+
+def _unusable(outcome: Outcome, status: int | None, raw: str) -> Observation:
+    """An answer that is nested too deeply. It must not count as a success."""
+    success = outcome is Outcome.SUCCESS
+    return Observation(
+        outcome=Outcome.UNCLASSIFIED_ERROR if success else outcome,
+        http_status=status,
+        message=f"the response has more than {_MAX_DEPTH} levels, so it cannot be compared",
+        raw=raw,
+    )
 
 
 def _strings(value: Any, *, keys: bool = True) -> Iterator[str]:
@@ -171,8 +203,10 @@ def observe_rest(reply: RestReply, endpoint: RestEndpoint) -> Observation:
     if reply.status is None:
         return Observation(outcome=Outcome.TRANSPORT_ERROR, message=reply.error)
     body = _parse(reply.text)
-    raw = "\n".join([reply.text, *_strings(body)])
     outcome = outcome_from_status(reply.status)
+    if body is _TOO_DEEP:
+        return _unusable(outcome, reply.status, reply.text)
+    raw = "\n".join([reply.text, *_strings(body)])
     if outcome is not Outcome.SUCCESS:
         detail = body.get("detail", body) if isinstance(body, dict) else body
         message = detail if isinstance(detail, str | None) else json.dumps(detail)
@@ -237,6 +271,9 @@ def observe_mcp(
 
     result = reply.result
     texts = [block.text for block in result.content if block.type == "text"]
+    if _is_too_deep(result.structured_content):
+        outcome = outcome_from_text("\n".join(texts), [*patterns, *DEFAULT_ERROR_PATTERNS])
+        return _unusable(outcome if result.is_error else Outcome.SUCCESS, None, "\n".join(texts))
     raw = "\n".join(_mcp_strings(result))
     if result.is_error:
         text = "\n".join(texts)
@@ -250,6 +287,8 @@ def observe_mcp(
     data: Any = result.structured_content
     if data is None:
         parsed = [_parse(text) for text in texts]
+        if _TOO_DEEP in parsed:
+            return _unusable(Outcome.SUCCESS, None, raw)
         data = parsed if tool.blocks_are_items or len(parsed) > 1 else next(iter(parsed), None)
     elif _is_wrapped(result, texts):
         data = data.get("result")

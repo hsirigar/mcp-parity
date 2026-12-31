@@ -83,6 +83,8 @@ class RestClient:
             raise TargetError(problem)
         try:
             document = _read_document(response)
+        except RecursionError:
+            raise TargetError(f"{problem}: it is nested too deeply") from None
         except ValueError:
             raise TargetError(f"{problem}: it is neither JSON nor YAML") from None
         if not isinstance(document, dict) or not isinstance(document.get("paths"), dict):
