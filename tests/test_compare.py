@@ -201,3 +201,28 @@ def test_subset_allows_extra_fields_but_not_wrong_or_missing_ones():
     assert paths({"id": 2}, actual, subset=True) == ["$.id"]
     assert paths({"missing": 1}, actual, subset=True) == ["$.missing"]
     assert paths({"extra": None}, actual, subset=True) == ["$.extra"]
+
+
+@pytest.mark.parametrize("options", [{"float_tolerance": 0.1}, {"subset": True}])
+@pytest.mark.parametrize("change", [0, 1])
+def test_the_work_for_lists_inside_lists_does_not_multiply_with_every_level(
+    options, change, monkeypatch
+):
+    calls = 0
+    original = compare_module.compare
+
+    def counted(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(compare_module, "compare", counted)
+    levels = 12
+    left, right = [1], [1 + change]
+    for _ in range(levels):
+        left, right = [left], [right]
+    subset = options.get("subset", False)
+    settings = {key: value for key, value in options.items() if key != "subset"}
+    found = counted(left, right, Normalize(ignore_order=True, **settings), subset=subset)
+    assert [difference.path for difference in found] == ["$" + "[0]" * (levels + 1)] * change
+    assert calls <= 2 * levels + 4

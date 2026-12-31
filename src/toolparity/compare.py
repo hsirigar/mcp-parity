@@ -85,13 +85,18 @@ def compare(
             message = f"has {len(actual)} item(s) instead of {len(expected)}"
             return [Difference(path, message, expected, actual)]
         pairs = [(index, index) for index in range(len(expected))]
+        known: Compared = {}
         if options.ignore_order:
-            pairs = _pair_rows(expected, actual, options, subset, path)
+            pairs, known = _pair_rows(expected, actual, options, subset, path)
         return [
             difference
             for left, right in pairs
-            for difference in compare(
-                expected[left], actual[right], options, subset=subset, path=f"{path}[{left}]"
+            for difference in (
+                known[left, right]
+                if (left, right) in known
+                else compare(
+                    expected[left], actual[right], options, subset=subset, path=f"{path}[{left}]"
+                )
             )
         ]
     if _equal(expected, actual, options.float_tolerance or 0):
@@ -103,16 +108,22 @@ def compare(
 
 
 Leaves = dict[tuple[str, ...], Any]
+# The differences between pairs of rows, by their positions.
+Compared = dict[tuple[int, int], list[Difference]]
 
 
 def _pair_rows(
     expected: list[Any], actual: list[Any], options: Normalize, subset: bool, path: str
-) -> list[tuple[int, int]]:
+) -> tuple[list[tuple[int, int]], Compared]:
     """Decide which rows of two unordered lists to compare with each other.
 
     Rows without differences come first, because they decide whether the lists are equal. The
     others are paired by what they have in common, so that a report names what changed in a row.
+
+    Comparisons that this takes are returned too. Repeating them would multiply the work with every
+    level of lists inside lists.
     """
+    known: Compared = {}
     left_leaves = [dict(_leaves(row, options, path)) for row in expected]
     right_leaves = [dict(_leaves(row, options, path)) for row in actual]
     if subset or options.float_tolerance:
@@ -125,8 +136,11 @@ def _pair_rows(
                     value, others.get(at, MISSING), tolerance
                 ):
                     return False
-            row = f"{path}[{left}]"
-            return not compare(expected[left], actual[right], options, subset=subset, path=row)
+            if (left, right) not in known:
+                known[left, right] = compare(
+                    expected[left], actual[right], options, subset=subset, path=f"{path}[{left}]"
+                )
+            return not known[left, right]
 
         paired = _match(_sorted_indexes(expected), _sorted_indexes(actual), same)
     else:
@@ -145,7 +159,7 @@ def _pair_rows(
         options,
         path,
     )
-    return sorted(paired.items())
+    return sorted(paired.items()), known
 
 
 def _leaves(

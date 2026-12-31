@@ -37,6 +37,8 @@ so when it does.
   such as `"\ud800"`, is written out in reports and recordings. An answer with more than 100 levels fails its own
   check, because it cannot be compared. A token or header with a character that is not ASCII is an error in the
   configuration, found before anything is sent.
+- Comparing lists inside lists no longer takes two to three times as long with every level if `ignore_order` is used
+  with `float_tolerance` or an expected body. With 20 levels, `check` seemed to hang.
 - `check --replay` keeps the results of `check` if the tools cannot be listed for the replay. It ended with exit code
   3 and without a report, even if `check` had found failures. The replayed calls are now listed as checks that could
   not run. `replay` alone does the same, so it also writes the reports that were asked for.
