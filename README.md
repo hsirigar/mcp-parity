@@ -293,7 +293,7 @@ Both answers become an *outcome* (`success`, `unauthenticated`, `forbidden`, `no
 toolparity init --base-url URL [--mcp-url /mcp] [--openapi-url /openapi.json] [--token-env NAME] [--output parity.yaml]
 toolparity validate --config parity.yaml [--replay]
 toolparity check  --config parity.yaml [--replay]
-toolparity record --config parity.yaml [--output recording.json]
+toolparity record --config parity.yaml [--output recording.json] [--force]
 toolparity replay --config parity.yaml [--recording recording.json]
 ```
 
@@ -308,8 +308,8 @@ toolparity replay --config parity.yaml [--recording recording.json]
 | `--concurrency N` | Run up to N independent read-only cases at once during `check` or `replay`. Defaults to 1 |
 
 `validate --replay` additionally checks the local recording against the contract. Tool availability
-and current server annotations are checked at replay time. `record` accepts the target options
-and `--output`.
+and current server annotations are checked at replay time. `record` accepts the target options,
+`--output` and `--force`.
 
 For independent reads, try `toolparity check --concurrency 4`. A check can overlap with another
 only for a GET marked `read_only: true` whose tool is discoverable and whose server annotations
@@ -343,6 +343,10 @@ as they are, so run `check` first.
 
 A case that was added after the recording has nothing to be compared with. It is listed as skipped, or fails
 with `--require-recorded`, which is a good choice for CI. Record again to include it.
+
+If a new recording lacks a call that the old one has, for example because a token has expired, `record` keeps the old
+file and ends with exit code 2. Cases that you have removed from the contract do not count. `--force` replaces it
+anyway.
 
 A new optional field inside an argument is compatible too, even if it has a type. Strictly speaking, a caller
 could already have sent a field of that name with another value, which the earlier version ignored. ToolParity

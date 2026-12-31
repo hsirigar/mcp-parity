@@ -23,9 +23,10 @@ from toolparity.errors import ConfigError, ParityError, TargetError
 from toolparity.models import CheckResult
 from toolparity.reporting import html, junit, terminal
 from toolparity.reporting.terminal import escape
-from toolparity.runner import Session, run_checks
+from toolparity.runner import Session, listed, run_checks
 from toolparity.timemachine import (
     load_recording,
+    lost_calls,
     record,
     replay,
     save_recording,
@@ -210,19 +211,32 @@ def check(
 @main.command(name="record")
 @_target_options
 @click.option("--output", "-o", type=_FILE, help="Override the recording path.")
+@click.option("--force", is_flag=True, help="Replace a recording even if calls get lost.")
 def record_command(
-    config_path: Path, base_url: str | None, mcp_url: str | None, output: Path | None
+    config_path: Path,
+    base_url: str | None,
+    mcp_url: str | None,
+    output: Path | None,
+    force: bool,
 ) -> None:
     """Record read-only MCP calls and tool schemas as a regression baseline."""
     session = Session(load_config(config_path, base_url=base_url, mcp_url=mcp_url))
     recording, skipped = asyncio.run(record(session))
     path = output or session.config.recording
-    save_recording(recording, path)
+    lost = [] if force else lost_calls(session.config, path, recording)
     console = Console()
-    calls, tools = len(recording.calls), len(recording.tools)
-    console.print(f"Recorded {calls} calls to {tools} tools in {escape(str(path))}")
+    if not lost:
+        save_recording(recording, path)
+        calls, tools = len(recording.calls), len(recording.tools)
+        console.print(f"Recorded {calls} calls to {tools} tools in {escape(str(path))}")
     for reason in skipped:
         console.print(f"[yellow]skipped[/] {escape(reason)}")
+    if lost:
+        raise ConfigError(
+            f"{path} was not replaced, because the new recording lacks calls that it has:"
+            f"{listed(lost)}\nCheck the credentials and the application. If these calls are no "
+            "longer wanted, use --force"
+        )
 
 
 @main.command(name="replay")

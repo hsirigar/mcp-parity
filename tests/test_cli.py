@@ -215,6 +215,37 @@ def test_record_then_replay(fixed_url, regressed_url, tmp_path):
     assert run(*arguments, regressed_url).returncode == 1
 
 
+def test_a_recording_is_not_replaced_by_one_that_lacks_calls(fixed_url, tmp_path):
+    path, contract = tmp_path / "recording.json", tmp_path / "parity.yaml"
+    contract.write_text(CONTRACT.read_text())
+    stale = tmp_path / "stale.yaml"
+    stale.write_text(CONTRACT.read_text().replace("demo-acme-warehouse", "expired-token"))
+
+    def record(config, *options):
+        target = ("--config", config, "--base-url", fixed_url, "--output", path)
+        result = run("record", *target, *options)
+        return result, len(json.loads(path.read_text())["calls"])
+
+    assert record(contract)[1] == 30
+    before = path.read_bytes()
+    refused, _ = record(stale)
+    assert (refused.returncode, path.read_bytes()) == (2, before)
+    assert "check_inventory::warehouse checks stock" in refused.stderr
+    assert "answered 'unauthenticated' instead of 'success'" in " ".join(refused.stdout.split())
+    assert "Recorded" not in refused.stdout and "expired-token" not in refused.stdout
+    forced, calls = record(stale, "--force")
+    assert (forced.returncode, calls < 30) == (0, True)
+    # More calls are always welcome, and so is a file that cannot be read as a recording.
+    assert record(contract)[1] == 30
+    path.write_text("{")
+    assert record(contract)[1] == 30
+    # A case that is no longer in the contract, or not read-only any more, is not missed.
+    smaller = CONTRACT.read_text().replace("name: unknown sku", "name: a new name")
+    contract.write_text(smaller.replace("read_only: true", "read_only: false", 1))
+    result, calls = record(contract)
+    assert (result.returncode, calls) == (0, 19)
+
+
 def test_invalid_configuration_exits_with_2(tmp_path):
     path = tmp_path / "parity.yaml"
     path.write_text("version: 1")

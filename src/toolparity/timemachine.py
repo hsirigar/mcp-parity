@@ -134,6 +134,21 @@ def _redacted(session: Session, tool: Tool) -> dict[str, Any]:
     return {"name": tool.name, **session.redactor.scrub_schema(dump)}
 
 
+def lost_calls(config: ParityConfig, path: Path, new: Recording) -> list[str]:
+    """What an existing recording has and a new one lacks, although the contract still wants it."""
+    try:
+        old = load_recording(path)
+    except ConfigError:
+        return []  # There is none, or it cannot be used anyway.
+    wanted = {(m.name, case.name) for m in config.mappings if m.read_only for case in m.cases}
+    recorded = {(call.mapping, call.name) for call in new.calls}
+    return [
+        f"{call.mapping}::{call.name}"
+        for call in old.calls
+        if (call.mapping, call.name) in wanted - recorded
+    ]
+
+
 def save_recording(recording: Recording, path: Path) -> None:
     text = json.dumps(recording.model_dump(mode="json"), indent=2, ensure_ascii=False)
     try:

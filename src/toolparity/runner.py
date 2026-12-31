@@ -155,11 +155,11 @@ class Session:
             raise no_answer
         problems = []
         if writes:
-            problems.append(f"These can change data there:{_listed(writes)}")
+            problems.append(f"These can change data there:{listed(writes)}")
         if unclear and not no_answer:
             problems.append(
                 "No caller can see the tools of these, so nobody can tell whether they change data "
-                f"there:{_listed(unclear)}\nCheck the names of the tools, and set "
+                f"there:{listed(unclear)}\nCheck the names of the tools, and set "
                 "'discovery_identity' to an identity that may list them."
             )
         if problems:
@@ -293,7 +293,8 @@ class Session:
         )
 
 
-def _listed(names: list[str]) -> str:
+def listed(names: list[str]) -> str:
+    """The first names, one per line, for an error message."""
     shown = "".join(f"\n  {name}" for name in names[:_MOST_CALLS])
     more = len(names) - _MOST_CALLS
     return f"{shown}\n  and {more} more" if more > 0 else shown

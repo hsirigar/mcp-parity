@@ -29,6 +29,10 @@ so when it does.
 
 **Fixed**
 
+- `record` no longer replaces a recording with one that lacks some of its calls. With an expired token it dropped
+  every call of that identity and ended with exit code 0, and the next `replay` compared less. It now keeps the old
+  file, names the missing calls and ends with exit code 2. Calls whose case is no longer in the contract do not
+  count, and `--force` replaces the file anyway.
 - `check --replay` keeps the results of `check` if the tools cannot be listed for the replay. It ended with exit code
   3 and without a report, even if `check` had found failures. The replayed calls are now listed as checks that could
   not run. `replay` alone does the same, so it also writes the reports that were asked for.
