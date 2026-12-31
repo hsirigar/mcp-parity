@@ -25,7 +25,7 @@ mapping, tool schema and identity. Only a live run can verify the server's curre
 | `mappings` | Required nonempty list of named REST and MCP pairs. |
 
 Use `${NAME}` in string values for environment variables or `${NAME:-default}` for a fallback.
-Header names are case-insensitive. An interface-specific header overrides a common header,
+Tokens and headers can contain only ASCII characters. Header names are case-insensitive. An interface-specific header overrides a common header,
 which overrides the bearer token. Leave `as` out for an anonymous request. The reserved
 `anonymous` identity cannot be configured. Keep real credentials out of names, URLs and case arguments.
 Only list headers with non-sensitive values in `public_headers`. Use synthetic data for recordings.

@@ -182,6 +182,9 @@ class Redactor:
         return self._text(key) if isinstance(key, str) else key
 
     def _text(self, text: str) -> str:
+        if not text.isascii():
+            # Half of a surrogate pair is valid in JSON, but cannot be written to any file.
+            text = text.encode("utf-8", "backslashreplace").decode("utf-8")
         if self._addresses:
             text = _LINK.sub(self._link, text)
         for secret in self._secrets:

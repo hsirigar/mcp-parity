@@ -29,6 +29,16 @@ so when it does.
 
 **Fixed**
 
+- `record` no longer replaces a recording with one that lacks some of its calls. With an expired token it dropped
+  every call of that identity and ended with exit code 0, and the next `replay` compared less. It now keeps the old
+  file, names the missing calls and ends with exit code 2. Calls whose case is no longer in the contract do not
+  count, and `--force` replaces the file anyway.
+- One unusual value no longer ends the whole run with exit code 4 and without a report. Half of a surrogate pair,
+  such as `"\ud800"`, is written out in reports and recordings. An answer with more than 100 levels fails its own
+  check, because it cannot be compared. A token or header with a character that is not ASCII is an error in the
+  configuration, found before anything is sent.
+- Comparing lists inside lists no longer takes two to three times as long with every level if `ignore_order` is used
+  with `float_tolerance` or an expected body. With 20 levels, `check` seemed to hang.
 - `check --replay` keeps the results of `check` if the tools cannot be listed for the replay. It ended with exit code
   3 and without a report, even if `check` had found failures. The replayed calls are now listed as checks that could
   not run. `replay` alone does the same, so it also writes the reports that were asked for.

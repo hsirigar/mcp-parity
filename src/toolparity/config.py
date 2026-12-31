@@ -153,6 +153,10 @@ class Identity(StrictModel):
             if len({name.lower() for name in headers}) < len(headers):
                 # Without the name. After a forgotten colon it can contain a credential.
                 raise ValueError("a header is set twice, because upper and lower case are the same")
+            if not "".join([*headers, *headers.values(), self.bearer_token or ""]).isascii():
+                raise ValueError(
+                    "a token or header has a character that HTTP cannot send in a header"
+                )
         return self
 
     def _merged(self, own: dict[str, str]) -> dict[str, str]:
@@ -319,7 +323,7 @@ class Case(StrictModel):
                 "such as success or not_found: REST and MCP can agree on the wrong decision"
             )
         try:
-            json.dumps([self.for_rest, self.for_mcp], allow_nan=False)
+            json.dumps([self.for_rest, self.for_mcp], allow_nan=False, ensure_ascii=False).encode()
         except (TypeError, ValueError) as exc:
             raise ValueError(f"arguments must be JSON values: {exc}") from exc
         return self

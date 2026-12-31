@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
 from fastapi import Body, FastAPI, Header, HTTPException
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import Middleware
@@ -96,6 +96,19 @@ async def endless() -> StreamingResponse:
             yield b" "
 
     return StreamingResponse(parts(), media_type="application/json")
+
+
+ODD = {"half": '{"name": "bad \\ud800 text", "\\udfff": 1}', "deep": "[" * 100_000 + "]" * 100_000}
+
+
+@app.get("/odd/{kind}")
+def odd(kind: str) -> Response:
+    return Response(ODD[kind], media_type="application/json")
+
+
+@mcp.tool(name="odd", annotations={"readOnlyHint": True})
+def odd_tool(kind: str) -> ToolResult:
+    return ToolResult(content=ODD[kind])
 
 
 @app.get("/echo")
