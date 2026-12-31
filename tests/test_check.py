@@ -1,14 +1,29 @@
 """The contract against real servers: the central integration."""
 
 import asyncio
+import io
 
+import httpx2
 import pytest
+from mcp_types import Tool, ToolAnnotations
+from rich.console import Console
 
 from tests.conftest import CONTRACT
-from toolparity.config import Case, Expectation, Normalize, ParityConfig, load_config
-from toolparity.errors import TargetError
+from toolparity.config import (
+    Case,
+    Expectation,
+    Normalize,
+    ParityConfig,
+    RestEndpoint,
+    is_local,
+    load_config,
+)
+from toolparity.errors import ConfigError, TargetError
+from toolparity.mcp_client import McpClient
 from toolparity.models import Observation, Outcome, Status
+from toolparity.reporting import terminal
 from toolparity.reporting.html import render
+from toolparity.rest_client import RestClient, RestReply
 from toolparity.runner import Session, judge, run_checks, run_ordered
 
 
@@ -206,10 +221,10 @@ mappings:
     mcp: {tool: bad_output}
     cases: [{name: tool bug, expect: {outcome: server_error}}]
   - name: custom_error
-    rest: {path: /missing}
+    rest: {path: "/tasks/{task_id}"}
     mcp: {tool: custom_error}
     check_schema: false
-    cases: [{name: custom, expect: {outcome: not_found}}]
+    cases: [{name: custom, rest_args: {task_id: 2}, expect: {outcome: not_found}}]
   - name: delete
     rest: {method: DELETE, path: "/items/{item_id}"}
     mcp: {tool: delete_item}
@@ -256,6 +271,19 @@ def test_timeouts_are_reported_for_both_interfaces(extra):
     result = extra["slow::times out"]
     assert result.status is Status.ERROR
     assert ["within 1s" in finding.message for finding in result.findings] == [True, True]
+
+
+def test_an_answer_that_never_ends_is_no_answer(extra_url):
+    client = RestClient(extra_url, 0.5)
+
+    async def exercise():
+        async with asyncio.timeout(10):  # Without a limit, this test would never end either.
+            reply = await client.call(RestEndpoint(path="/endless"), {}, {})
+            with pytest.raises(TargetError, match=r"no answer within 0\.5s"):
+                await client.fetch_openapi(f"{extra_url}/endless", {})
+            return reply
+
+    assert asyncio.run(exercise()) == RestReply(None, error="no answer within 0.5s")
 
 
 def test_two_crashes_are_not_agreement(extra):
@@ -529,3 +557,244 @@ def test_reports_tell_an_expected_null_from_no_expectation(fixed_url):
         assert len(result.findings) == 2 * len(expect)
         report = session.report("check", 0, [result])
         assert ("Response includes" in render(report)) == bool(expect)
+
+
+@pytest.mark.parametrize(
+    ("url", "local"),
+    [
+        ("http://localhost:8000", True),
+        ("http://app.localhost", True),
+        ("http://127.0.0.2:1/x", True),
+        ("http://[::1]:8000", True),
+        ("http://0.0.0.0:8000", True),
+        ("https://api.example.com", False),
+        ("http://localhost.example.com", False),
+        ("http://127.0.0.1.example.com", False),
+        ("http://localhost@example.com", False),
+        ("http://10.0.0.1", False),
+        ("http://app:8000", False),
+    ],
+)
+def test_only_addresses_of_this_computer_are_local(url, local):
+    assert is_local(url) is local
+
+
+def writing(method="DELETE", tool="delete_item", **settings):
+    """A contract with one case for a target that cannot answer."""
+    mapping = {"name": "m", "rest": {"method": method, "path": "/a"}, "mcp": {"tool": tool}}
+    mapping |= {"check_schema": False, "cases": [{"name": "c"}], **settings}
+    target = {"base_url": "https://api.invalid", "mcp_url": "http://127.0.0.1:1/mcp"}
+    return ParityConfig.model_validate(
+        {"version": 1, "name": "t", "timeout_seconds": 1, "target": target, "mappings": [mapping]}
+    )
+
+
+def test_writes_elsewhere_need_permission():
+    with pytest.raises(ConfigError, match="m::c") as refused:
+        asyncio.run(run_checks(Session(writing())))
+    assert "--allow-writes" in str(refused.value)
+    for config, allowed in ((writing(), True), (writing(read_only=True), False)):
+        results = asyncio.run(run_checks(Session(config, allow_writes=allowed)))
+        assert [result.status for result in results] == [Status.ERROR]
+    assert asyncio.run(run_checks(Session(writing("GET"))))
+    # Checks that --only leaves out do not matter.
+    assert asyncio.run(run_checks(Session(writing(), ("other",)))) == []
+
+
+@pytest.mark.parametrize(("hint", "refused"), [(False, True), (True, False), (None, False)])
+def test_a_tool_that_declares_that_it_writes_needs_permission_even_for_a_get(hint, refused):
+    session = Session(writing("GET", read_only=True))
+    annotations = ToolAnnotations(read_only_hint=hint)
+    tool = Tool(name="delete_item", input_schema={"type": "object"}, annotations=annotations)
+    session._tools = {"delete_item": tool}
+    if refused:
+        with pytest.raises(ConfigError, match="can change data"):
+            asyncio.run(run_checks(session))
+    else:
+        assert asyncio.run(run_checks(session))
+
+
+HIDDEN_RECORD = """
+version: 1
+name: Hidden record
+target: {base_url: "http://placeholder"}
+identities: {ada: {bearer_token: demo-acme-admin}, gil: {bearer_token: demo-globex-admin}}
+discovery_identity: ada
+mappings:
+  - name: get_order_status
+    rest: {path: "/orders/{order_id}/status"}
+    mcp: {tool: get_order_status}
+    cases:
+      - name: hidden
+        dimension: tenant_isolation
+        as: ada
+        args: {order_id: 2001}
+        expect: {outcome: not_found}
+  - name: get_order
+    rest: {path: "/orders/{order_id}"}
+    mcp: {tool: get_order}
+    cases:
+      - {name: owner, as: gil, args: {order_id: 2001}}
+"""
+
+
+@pytest.mark.parametrize(
+    ("change", "proven"),
+    [
+        (("", ""), True),
+        # The same address, but nobody has to see the record.
+        (
+            ("args: {order_id: 2001}}", "args: {order_id: 2001}, expect: {outcome: not_found}}"),
+            False,
+        ),
+        (("as: gil, args: {order_id: 2001}", "as: ada, args: {order_id: 1001}"), False),
+        # Each interface can be asked for its own record. Here, one of them does not exist.
+        (
+            (
+                "args: {order_id: 2001}\n",
+                "args: {order_id: 2001}\n        mcp_args: {order_id: 2999}\n",
+            ),
+            False,
+        ),
+    ],
+)
+def test_a_hidden_record_has_to_exist(fixed_url, tmp_path, change, proven):
+    path = tmp_path / "parity.yaml"
+    path.write_text(HIDDEN_RECORD.replace(*change))
+    config = load_config(path, base_url=fixed_url, environ={})
+    session = Session(config)
+    results = asyncio.run(run_checks(session))
+    hidden = next(result for result in results if result.name == "hidden")
+    assert (hidden.status, hidden.unproven) == (Status.PASSED, not proven)
+    report = session.report("check", 0, results)
+    console = Console(file=io.StringIO(), width=300)
+    terminal.render(report, console)
+    for text in (console.file.getvalue(), render(report), report.model_dump_json()):
+        assert ("No case shows that /orders/2" in text) is not proven
+
+
+def test_a_field_of_an_expected_body_can_name_the_record():
+    def unproven(name, body):
+        case = {"name": "a", "dimension": "authorization", "expect": {"outcome": "not_found"}}
+        other = {"name": "o", "rest": {"path": "/orders"}, "mcp": {"tool": "o"}}
+        mapping = {"name": "c", "rest": {"path": f"/c/{{{name}}}/x"}, "mcp": {"tool": "c"}}
+        mapping["cases"] = [case | {"args": {name: 3}}]
+        other["cases"] = [{"name": "b", "expect": {"body": body}}]
+        config = ParityConfig.model_validate(
+            {
+                "version": 1,
+                "name": "t",
+                "target": {"base_url": "http://a"},
+                "mappings": [mapping, other],
+            }
+        )
+        return config.unproven_records(config.mappings[0], config.mappings[0].cases[0])
+
+    assert unproven("customer_id", {"customer_id": 3}) == []
+    assert unproven("customer_id", {"customer_id": 4}) == ["/c/3"]
+    assert unproven("customer_id", [{"customer_id": 3}]) == ["/c/3"]
+    # This can be the id of anything.
+    assert unproven("id", {"id": 3}) == ["/c/3"]
+
+
+def test_a_record_below_another_shows_that_both_exist():
+    def mapping(name, path, args, **case):
+        cases = [{"name": "c", "args": args, **case}]
+        return {"name": name, "rest": {"path": path}, "mcp": {"tool": name}, "cases": cases}
+
+    hidden = {"dimension": "tenant_isolation", "expect": {"outcome": "not_found"}}
+    for number, expected in ((3, []), (30, ["/customers/3"])):
+        mappings = [
+            mapping("customer", "/customers/{c}", {"c": 3}, **hidden),
+            mapping("order", "/customers/{c}/orders/{o}", {"c": number, "o": 1}),
+        ]
+        config = ParityConfig.model_validate(
+            {"version": 1, "name": "t", "target": {"base_url": "http://a"}, "mappings": mappings}
+        )
+        first = config.mappings[0]
+        assert config.unproven_records(first, first.cases[0]) == expected
+
+
+def test_the_demo_contract_shows_that_every_hidden_record_exists():
+    config = load_config(CONTRACT, environ={})
+    for mapping in config.mappings:
+        for case in mapping.cases:
+            assert config.unproven_records(mapping, case) == []
+
+
+def test_a_misspelled_address_never_counts_as_not_found(fixed_url, tmp_path):
+    def answer(contract):
+        path = tmp_path / "parity.yaml"
+        path.write_text(contract.replace("    cases:", "    check_schema: false\n    cases:"))
+        config = load_config(path, base_url=fixed_url, environ={})
+        return asyncio.run(run_checks(Session(config, ("::hidden",))))[0]
+
+    assert answer(HIDDEN_RECORD).status is Status.PASSED
+    typo = HIDDEN_RECORD.replace("/orders/{order_id}/status", "/ordrs/{order_id}/status")
+    wrong = answer(typo)
+    assert (wrong.status, wrong.rest.http_status) == (Status.FAILED, 404)
+    assert wrong.rest.outcome is Outcome.UNCLASSIFIED_ERROR
+    assert "Check 'rest.path'" in wrong.findings[0].hint
+    # Nobody can tell without a document. A case that must succeed would fail with a wrong address.
+    unknown = typo.replace('placeholder"', 'placeholder", openapi_url: /there-is-none')
+    assert answer(unknown).status is Status.PASSED
+    owner = "    cases:\n      - {name: owner, as: gil, args: {order_id: 2001}}\n"
+    assert answer(typo.replace("    cases:\n", owner, 1)).status is Status.PASSED
+
+
+@pytest.fixture
+def elsewhere(monkeypatch):
+    """The servers of the tests seem to be on another computer."""
+    monkeypatch.setattr("toolparity.runner.is_local", lambda address: False)
+
+
+def hidden_tool(url, *callers, tool="purge", **settings):
+    identities = {
+        "user": {"bearer_token": "user-secret-token"},
+        "guest": {"bearer_token": "guest-1"},
+    }
+    cases = [{"name": f"as {caller}", "as": caller} for caller in callers]
+    mapping = {"name": "m", "rest": {"path": "/profile"}, "mcp": {"tool": tool}, "cases": cases}
+    target = {"base_url": url, "mcp_url": "/assistant"}
+    config = {"version": 1, "name": "t", "target": target, "identities": identities, **settings}
+    return ParityConfig.model_validate(config | {"mappings": [mapping | {"check_schema": False}]})
+
+
+def test_a_tool_that_the_discovery_identity_cannot_see_needs_permission(extra_url, elsewhere):
+    # The user can see what the server declares. The guest cannot, so nobody knows.
+    for callers, reason in (
+        (("user",), "These can change data there:\n  m::as user"),
+        (("guest", "user"), "These can change data there:\n  m::as guest\n  m::as user"),
+        (("guest",), r"whether they change data there:\n  m::as guest \(tool 'purge'\)"),
+    ):
+        with pytest.raises(ConfigError, match=reason) as refused:
+            asyncio.run(run_checks(Session(hidden_tool(extra_url, *callers))))
+        assert "Nothing was sent" in str(refused.value)
+    assert httpx2.get(f"{extra_url}/healthz").json() == {"writes": []}
+    # A tool without such a declaration is still allowed.
+    [result] = asyncio.run(run_checks(Session(hidden_tool(extra_url, "guest", tool="profile"))))
+    assert result.status is Status.PASSED
+
+
+def test_a_caller_can_say_what_the_discovery_identity_may_not_list(fixed_url, elsewhere):
+    config = load_config(CONTRACT, base_url=fixed_url, environ={})
+    config.discovery_identity = "anonymous"
+    for mapping in config.mappings:
+        mapping.check_schema = False
+    results = asyncio.run(run_checks(Session(config)))
+    assert {result.status for result in results} == {Status.PASSED}
+    with pytest.raises(ConfigError, match="set 'discovery_identity'"):
+        asyncio.run(run_checks(Session(config, ("get_order::anonymous",))))
+
+
+def test_nothing_is_sent_if_the_tool_list_does_not_answer(extra_url, elsewhere):
+    session = Session(hidden_tool(extra_url, "user", timeout_seconds=1))
+    session.mcp = McpClient("http://127.0.0.1:1/mcp", 1)
+    results = asyncio.run(run_checks(session))
+    assert [(result.status, result.rest, result.mcp) for result in results] == [
+        (Status.ERROR, None, None)
+    ]
+    assert results[0].findings[0].message.startswith("The case was not sent: cannot list MCP tools")
+    report = session.report("check", 0, results)
+    assert report.exit_code == 3
+    assert "The case was not sent" in render(report)

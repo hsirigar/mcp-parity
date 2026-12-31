@@ -3,6 +3,36 @@
 Notable changes to ToolParity. Before 1.0, a minor or patch release can make a check stricter. This file says
 so when it does.
 
+## Unreleased
+
+**Added**
+
+- `toolparity.testing.Parity` uses a contract from Python. It runs the checks of a contract as pytest tests, and
+  calls mappings one by one, so that a test can log in, create a record, use its ID, and clean up.
+- `check` adds a visible note to a passed security case that expects `not_found` if no other case shows that the
+  record exists. Such a case also passes if the record was never created. The result and the exit code stay the
+  same.
+
+**Changed**
+
+- **Stricter:** a `404` from an endpoint that the OpenAPI document does not describe no longer counts as
+  `not_found`, unless another case of the mapping must succeed. With `check_schema: false`, a misspelled
+  `rest.path` passed every case that expected `not_found`. Nothing changes if there is no OpenAPI document.
+- **Stricter:** `timeout_seconds` limits a REST request as a whole, as it already did for MCP. It started again with
+  every part of the answer, so an endpoint that never finished its answer kept `check` running forever. Increase
+  it if an endpoint needs longer for a large answer. The same applies to the OpenAPI document.
+- `check` refuses to run cases that can change data if the target is not on this computer, and ends with exit
+  code 2 before it sends any case. Use `--allow-writes` if that is intended, for example for `http://app:8000`
+  in CI. This concerns mappings with a method other than GET, unless they are marked `read_only: true`, and
+  tools that the server declares as not read-only. It also concerns tools that the server shows neither to the
+  `discovery_identity` nor to a caller in the selected cases, because nobody can tell what they do.
+
+**Fixed**
+
+- `check --replay` keeps the results of `check` if the tools cannot be listed for the replay. It ended with exit code
+  3 and without a report, even if `check` had found failures. The replayed calls are now listed as checks that could
+  not run. `replay` alone does the same, so it also writes the reports that were asked for.
+
 ## 0.2.0 (2026-12-29)
 
 **Added**

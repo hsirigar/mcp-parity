@@ -1,5 +1,6 @@
 """Real REST requests over HTTP."""
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any
 
@@ -21,9 +22,14 @@ class RestReply:
 
 
 class RestClient:
+    """Each request has one time limit. Those of httpx2 start again with every part of an answer."""
+
     def __init__(self, base_url: str, timeout: float) -> None:
         self._base_url = base_url.rstrip("/")
         self._timeout = timeout
+
+    def _client(self) -> httpx2.AsyncClient:
+        return httpx2.AsyncClient(timeout=self._timeout)
 
     async def call(
         self,
@@ -39,7 +45,7 @@ class RestClient:
             if not any(name.lower() == "content-type" for name in headers):
                 headers = {**headers, "Content-Type": "application/json"}
         try:
-            async with httpx2.AsyncClient(timeout=self._timeout) as client:
+            async with asyncio.timeout(self._timeout), self._client() as client:
                 response = await client.request(
                     endpoint.method,
                     self._base_url + path,
@@ -48,7 +54,7 @@ class RestClient:
                     json=body,
                     headers=headers,
                 )
-        except httpx2.TimeoutException:
+        except (TimeoutError, httpx2.TimeoutException):
             return RestReply(None, error=f"no answer within {self._timeout:g}s")
         except httpx2.InvalidURL:  # Its message can quote a part of the address.
             return RestReply(None, error="the address is not valid")
@@ -62,9 +68,9 @@ class RestClient:
         # The document can be somewhere else, such as on GitHub, where credentials must not go.
         elsewhere = not same_origin(url, self._base_url)
         try:
-            async with httpx2.AsyncClient(timeout=self._timeout) as client:
+            async with asyncio.timeout(self._timeout), self._client() as client:
                 response = await client.get(url, headers={} if elsewhere else headers)
-        except httpx2.TimeoutException:
+        except (TimeoutError, httpx2.TimeoutException):
             raise TargetError(f"{problem}: no answer within {self._timeout:g}s") from None
         except httpx2.InvalidURL:
             raise TargetError(f"{problem}: the address is not valid") from None

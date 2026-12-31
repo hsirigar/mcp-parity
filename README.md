@@ -173,6 +173,7 @@ target:
 
 identities:
   alice: { bearer_token: "${ALICE_TOKEN}" }
+  bob: { bearer_token: "${BOB_TOKEN}" }
 discovery_identity: alice
 
 mappings:
@@ -190,7 +191,15 @@ mappings:
         as: alice
         args: { order_id: 2 }
         expect: { outcome: not_found, must_not_contain: [other-tenant] }
+      - name: its owner can read it
+        dimension: tenant_isolation
+        as: bob
+        args: { order_id: 2 }
+        expect: { outcome: success }
 ```
+
+The last case matters. A record that was never created is hidden from everybody, so without it the case before
+it would pass on an empty database, even if every tool were open. `check` says so if such a case is missing.
 
 [examples/your-app.yaml](https://github.com/hsirigar/toolparity/blob/main/examples/your-app.yaml)
 shows JSON bodies, renamed arguments and fields, response envelopes, ignored fields, tolerances, and
@@ -212,7 +221,7 @@ of an expired token, are a failure unless the case declares them. Cases about au
 tenant isolation must always state the outcome. `expect: { body: null }` means that both answer without data.
 
 For a write, let each interface use its own record. Otherwise the second call finds what the first one
-left behind:
+left behind. If the application is not on this computer, `check` runs writes only with `--allow-writes`:
 
 ```yaml
       - name: an admin can cancel an order
@@ -221,12 +230,53 @@ left behind:
         mcp_args: { order_id: 2 }
 ```
 
+### Use it from pytest
+
+`toolparity.testing` runs the checks of a contract as pytest tests, and calls its mappings one by one. Use it
+if a test needs a login, setup, cleanup, or the ID of a record that it has just created:
+
+```python
+import pytest
+from toolparity.testing import Parity
+
+parity = Parity("parity.yaml")  # the application has to be running
+
+
+@pytest.mark.parametrize("check_id", parity.ids())
+def test_contract(check_id):
+    parity.run(check_id)
+
+
+@pytest.fixture
+def order():
+    created = parity.rest("create_order", {"sku": "A-1", "units": 2}, identity="alice")
+    yield created
+    parity.rest("cancel_order", {"order_id": created["id"]}, identity="alice")
+
+
+def test_a_new_order_can_be_read(order):
+    parity.check("get_order", {"order_id": order["id"]}, identity="alice", body={"units": 2})
+
+
+def test_a_new_order_is_hidden_from_others(order):
+    parity.check("get_order", {"order_id": order["id"]}, identity="bob", outcome="not_found")
+```
+
+- `check` calls both interfaces, compares them, and returns the data of each as `.rest` and `.mcp`. It takes
+  the settings of a case: `rest_args`, `mcp_args`, `outcome`, `body`, `must_not_contain`, and `ignore_fields`.
+- `rest` and `mcp` call one interface and return its data.
+- A difference fails the test with the same explanation as a report, without credentials. The returned data is
+  not redacted, so do not print it.
+- For a login, get the token in Python and pass it on: `Parity("parity.yaml", environ={"ALICE_TOKEN": token})`.
+- Writes to another computer need `Parity(..., allow_writes=True)`.
+
 ### How answers are compared
 
 Both answers become an *outcome* (`success`, `unauthenticated`, `forbidden`, `not_found`,
 `invalid_input`, `conflict`, `rate_limited`, `server_error`, or `unclassified_error`) plus data.
 
-- **REST** outcomes come from the HTTP status.
+- **REST** outcomes come from the HTTP status. A `404` does not count as `not_found` if the address itself seems
+  to be wrong: the OpenAPI document does not describe it, and no case of the mapping must succeed.
 - **MCP** tool errors are plain text, so outcomes come from patterns. Argument errors of the common SDKs
   and messages such as `not_found: ...` or `forbidden: ...` are recognised. Add others to
   `error_patterns`. The same applies if a server rejects a call with a protocol error (JSON-RPC).
@@ -254,6 +304,7 @@ toolparity replay --config parity.yaml [--recording recording.json]
 | `--json`, `--html`, `--junit` | Write the report to a file. All formats show the same results |
 | `--verbose`, `-v` | List every check, not just failures |
 | `--require-recorded` | In a replay, fail if a read-only case is not in the recording. Otherwise it is listed as skipped |
+| `--allow-writes` | Run cases that can change data even if the target is not on this computer. `check` refuses to otherwise |
 | `--concurrency N` | Run up to N independent read-only cases at once during `check` or `replay`. Defaults to 1 |
 
 `validate --replay` additionally checks the local recording against the contract. Tool availability
@@ -335,6 +386,7 @@ flowchart LR
 | `schema_graph` | Reads JSON Schemas, following each reference once |
 | `runner` | Runs cases and judges them against the contract and each other |
 | `timemachine` | Record and replay |
+| `testing` | The Python API for pytest |
 | `redact`, `reporting` | Credential removal and the output formats |
 
 ## The demo applications
@@ -356,10 +408,11 @@ The broken app refuses requests that do not come from the loopback interface. Do
 ## Limitations
 
 - Only Streamable HTTP is supported, not stdio or SSE. Only tools are tested, not resources or prompts.
-- Requests are independent: there is no setup, teardown, or passing of values between cases. `check`
-  runs every case it is given on **both** interfaces, so a write happens twice. Use a disposable database,
-  and `rest_args` and `mcp_args` where a write only works once.
-- Credentials are static headers. There is no OAuth flow; put a valid token in an environment variable.
+- The cases of a contract are independent: there is no setup, teardown, or passing of values between them. Use
+  [pytest](#use-it-from-pytest) for that. `check` runs every case it is given on **both** interfaces, so a
+  write happens twice. Use a disposable database, and `rest_args` and `mcp_args` where a write only works once.
+- Credentials are static headers. There is no OAuth flow. Put a valid token in an environment variable, or get
+  one in Python and pass it to `Parity`.
 - MCP error outcomes depend on message text, because the protocol has no error categories for tools.
 - The schema check needs an OpenAPI document. Set `check_schema: false` without one.
   A missing output schema produces a note by default. Set `require_output_schema: true` on a

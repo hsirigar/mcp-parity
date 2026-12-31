@@ -67,7 +67,7 @@ mappings:
         dimension: tenant_isolation
         as: globex_admin
         args: { order_id: 2001 }
-        expect: { outcome: success, body: { id: 2001, tenant_id: globex } }
+        expect: { outcome: success, body: { id: 2001, customer_id: 3, tenant_id: globex } }
       - name: unknown order
         dimension: error
         as: acme_admin

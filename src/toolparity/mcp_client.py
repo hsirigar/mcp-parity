@@ -14,7 +14,7 @@ from fastmcp.exceptions import ClientError, FastMCPError, McpError
 from mcp_types import CallToolResult, Tool
 from pydantic import ValidationError
 
-from toolparity.errors import TargetError
+from toolparity.errors import RefusedError, TargetError
 
 T = TypeVar("T")
 
@@ -93,7 +93,8 @@ class McpClient:
             message = f"cannot list MCP tools{status}: {reply.error}"
             if reply.http_status in (401, 403):
                 message += ". Set 'discovery_identity' to an identity that may list tools."
-            raise TargetError(message)
+                raise RefusedError(message)
+            raise RefusedError(message) if reply.answered else TargetError(message)
         return {tool.name: tool for tool in tools}
 
     async def _run(

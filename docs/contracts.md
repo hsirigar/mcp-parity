@@ -15,7 +15,7 @@ mapping, tool schema and identity. Only a live run can verify the server's curre
 | `version`, `name` | Required. Use version 1 and a display name for reports. |
 | `target.base_url` | Required absolute HTTP or HTTPS URL of the REST service. |
 | `target.mcp_url`, `target.openapi_url` | Absolute URLs or paths appended to the base URL. Defaults are `/mcp` and `/openapi.json`. |
-| `timeout_seconds` | Positive request timeout, default 10. |
+| `timeout_seconds` | Positive limit for each complete answer in seconds, default 10. A REST or MCP call that takes longer counts as not answered. |
 | `identities` | Named callers. Each can specify `bearer_token`, `headers`, `rest_headers`, `mcp_headers` and `public_headers`. |
 | `discovery_identity` | Caller for OpenAPI and MCP discovery. Defaults to `anonymous`. Cross-origin OpenAPI requests omit identity headers. |
 | `error_patterns` | Ordered regular expressions and error outcomes for MCP tool errors, and for protocol errors with which a server rejects a call. Custom rules precede built-in rules. They also apply if a server hides a tool from a caller by saying that it does not exist, provided that `discovery_identity` can see the tool. |
@@ -52,7 +52,11 @@ For a PATCH endpoint that distinguishes omission from null, the following cases 
       args: {preferences: {language: en}}
 ```
 
-Use a disposable target. Each case calls both interfaces. For writes, use `rest_args` and
+Use a disposable target. Each case calls both interfaces. Unless the target is on this computer, `check` refuses
+cases that can change data without `--allow-writes`: those of a method other than GET that are not marked
+`read_only: true`, and those of a tool that the server declares as not read-only. If the `discovery_identity`
+cannot see a tool, the callers of the cases are asked what the server declares about it. If none of them can see
+it either, the case is refused as well. For writes, use `rest_args` and
 `mcp_args` to override shared `args` with different record IDs. Only mark a mapping `read_only: true`
 when all its calls are safe to repeat. With `--concurrency N`, independent GET cases on these mappings
 can overlap when tool discovery succeeds and the tool allows it. All other contract cases run
@@ -64,6 +68,13 @@ Other cases default to success. A list of allowed outcomes still requires both i
 agree. `expect.body` checks a subset of successful responses. Arrays must have equal length.
 An explicit `body: null` requires no data. `must_not_contain` checks case-sensitive text before
 the result is selected or fields are ignored.
+
+A case that expects a record to be hidden also passes if the record was never created. For each security case
+that expects `not_found`, add one in which somebody who may see the record must succeed. `check` adds a visible
+note to a passed case if the contract has none: no case that must succeed is about the same address or one below
+it, such as `/orders/2` for `/orders/{order_id}/status`, and none expects a body with a field such
+as `order_id` that has this value. A field that is only called `id` does not count, because it does not say what it
+identifies. Cases whose address has no parameter are not examined.
 
 ## Response comparison
 

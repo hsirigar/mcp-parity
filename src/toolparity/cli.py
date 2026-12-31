@@ -169,6 +169,12 @@ def validate(
 @_target_options
 @_report_options
 @click.option("--replay", "with_replay", is_flag=True, help="Also replay the recording.")
+@click.option(
+    "--allow-writes",
+    is_flag=True,
+    help="Run cases that can change data even if the target is not on this computer. Each is sent "
+    "twice, once to REST and once to MCP.",
+)
 def check(
     config_path: Path,
     base_url: str | None,
@@ -181,12 +187,13 @@ def check(
     require_recorded: bool,
     verbose: bool,
     with_replay: bool,
+    allow_writes: bool,
 ) -> None:
     """Run the contract against both interfaces."""
     if require_recorded and not with_replay:
         raise click.UsageError("--require-recorded needs --replay")
     config = load_config(config_path, base_url=base_url, mcp_url=mcp_url)
-    session = Session(config, only, concurrency=concurrency)
+    session = Session(config, only, concurrency=concurrency, allow_writes=allow_writes)
     recording = load_recording(session.config.recording) if with_replay else None
     if recording:
         validate_recording(config, recording)

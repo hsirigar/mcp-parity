@@ -62,6 +62,8 @@ class Observation(BaseModel):
     notes: list[str] = Field(default_factory=list, exclude=True, repr=False)
     # Whether the MCP server says that it has no such tool.
     unknown_tool: bool = Field(default=False, exclude=True, repr=False)
+    # Whether a 404 came from an address that the REST API does not seem to have.
+    unknown_endpoint: bool = Field(default=False, exclude=True, repr=False)
 
 
 class Finding(BaseModel):
@@ -96,6 +98,9 @@ class CheckResult(BaseModel):
     recorded: Observation | None = None
     findings: list[Finding] = Field(default_factory=list)
     notes: list[str] = Field(default_factory=list)
+    # Whether it passed although nothing shows that the record it is about exists. Its note is
+    # always displayed, because the result may mean nothing.
+    unproven: bool = Field(default=False, exclude=True, repr=False)
     duration_ms: float = 0
 
 

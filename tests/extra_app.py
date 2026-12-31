@@ -1,9 +1,12 @@
 """An app unrelated to the demo, with habits the toolkit must cope with."""
 
+import asyncio
 import time
+from collections.abc import AsyncIterator
 from typing import Annotated, Any
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import Body, FastAPI, Header, HTTPException
+from fastapi.responses import StreamingResponse
 from fastmcp.exceptions import NotFoundError, ToolError
 from fastmcp.server.dependencies import get_http_headers
 from fastmcp.server.middleware import Middleware
@@ -84,6 +87,17 @@ def slow_tool() -> int:
     return 1
 
 
+@app.get("/endless")
+async def endless() -> StreamingResponse:
+    async def parts() -> AsyncIterator[bytes]:
+        yield b"{"
+        while True:
+            await asyncio.sleep(0.1)
+            yield b" "
+
+    return StreamingResponse(parts(), media_type="application/json")
+
+
 @app.get("/echo")
 def echo(authorization: Annotated[str, Header()]) -> dict[str, Any]:
     return {"seen": authorization, "api_key": "abc", "old_secret": ["abc"]}
@@ -153,6 +167,11 @@ class HidesTools(Middleware):
             raise NotFoundError("Unknown tool: 'audit'")
         return await call_next(context)
 
+    async def on_list_tools(self, context: Any, call_next: Any) -> Any:
+        caller = get_http_headers(include={"authorization"}).get("authorization")
+        tools = await call_next(context)
+        return [t for t in tools if t.name != "purge" or caller == "Bearer user-secret-token"]
+
 
 mcp.add_middleware(HidesTools())
 
@@ -204,3 +223,44 @@ def profile_tool() -> ToolResult:
 def write() -> str:
     writes.append("x")
     return "written"
+
+
+@mcp.tool(name="purge", annotations={"readOnlyHint": False, "destructiveHint": True})
+def purge() -> str:
+    # Listed only for the user, but it runs for everybody.
+    writes.append("purged")
+    return "purged"
+
+
+notes: dict[int, str] = {}
+
+
+def add_note(text: str) -> dict[str, Any]:
+    number = len(notes) + 100
+    notes[number] = text
+    return {"id": number, "text": text}
+
+
+@app.post("/notes", status_code=201)
+def create_note(text: Annotated[str, Body(embed=True)]) -> dict[str, Any]:
+    return add_note(text)
+
+
+@mcp.tool(name="create_note")
+def create_note_tool(text: str) -> dict[str, Any]:
+    return add_note(text)
+
+
+@app.get("/notes/{note_id}")
+def get_note(note_id: int) -> dict[str, Any]:
+    if note_id not in notes:
+        raise HTTPException(404, "no such note")
+    return {"id": note_id, "text": notes[note_id]}
+
+
+@mcp.tool(name="get_note")
+def get_note_tool(note_id: int) -> dict[str, Any]:
+    if note_id not in notes:
+        raise ToolError("not_found: no such note")
+    # A defect to find.
+    return {"id": note_id, "text": notes[note_id].removesuffix("!")}
